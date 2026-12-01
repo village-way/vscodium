@@ -263,6 +263,8 @@ jobs:
 
   platform_components:
     if: inputs.office_component_version != '' || ((inputs.source_commit || github.event.client_payload.source_commit) != '' && (inputs.release_version || github.event.client_payload.release_version) != '')
+    permissions:
+      contents: write
     uses: ./.github/workflows/build-platform-components.yml
     with:
       platform: macos
@@ -272,9 +274,10 @@ jobs:
       assets_repository: ${{ inputs.assets_repository || github.event.client_payload.assets_repository || github.repository }}
       release_version: ${{ inputs.release_version || github.event.client_payload.release_version }}
       office_component_version: ${{ inputs.office_component_version }}
+      delivery_profile: ${{ inputs.delivery_profile || github.event.client_payload.delivery_profile || 'default' }}
       generate_assets: ${{ inputs.generate_assets || false }}
     secrets:
       source_key: ${{ inputs.private_source_repository != '' && secrets.PRIVATE_SOURCE_DEPLOY_KEY || '' }}
       app_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      PLATFORM_COMPONENT_SIGNING_KEY: ${{ secrets.PLATFORM_COMPONENT_SIGNING_KEY }}
-      release_token: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+      source_artifact_key: ${{ secrets.SOURCE_ARTIFACT_KEY }}
+      release_token: ${{ !startsWith(github.ref, 'refs/tags/build-request-signing-') && secrets.STRONGER_GITHUB_TOKEN || '' }}

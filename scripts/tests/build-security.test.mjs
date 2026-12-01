@@ -488,10 +488,23 @@ test('stable Linux keeps native Bridge preparation and Bun in the packaging job'
   assert.match(desktop, /uses: oven-sh\/setup-bun@/, 'stable desktop packaging installs Bun');
 });
 
-test('stable platform calls name the protected component signing secret', { skip: !publicEntry }, () => {
+test('portal builds sign in an isolated job with the configured signer', { skip: !publicEntry }, () => {
+  const components = fs.readFileSync(path.join(root, '.github/workflows/build-platform-components.yml'), 'utf8');
+  const candidate = components.split(/^  build_candidates:$/m)[1].split(/^  sign_components:$/m)[0];
+  const signer = components.split(/^  sign_components:$/m)[1];
+  assert.doesNotMatch(candidate, /environment:|secrets\.(?:PLATFORM_COMPONENT_SIGNING_KEY|release_token)/);
+  assert.match(candidate, /PLATFORM_COMPONENT_SIGNING_KEY_ID=candidate/);
+  assert.match(candidate, /scripts\/source-artifact\.mjs encrypt/);
+  assert.match(signer, /^    environment: office-component-signing$/m);
+  assert.match(signer, /companion-ref: \$\{\{ vars\.PLATFORM_COMPONENT_SIGNER_COMMIT \}\}/);
+  assert.match(signer, /companion-source[^\n]+build-release-components\.py/);
+  assert.match(signer, /PLATFORM_COMPONENT_SIGNING_KEY: \$\{\{ secrets\.PLATFORM_COMPONENT_SIGNING_KEY \}\}/);
+
   for (const platform of ['linux', 'macos', 'windows']) {
-    const components = platformWorkflow('stable', platform).split(/^  platform_components:$/m)[1];
-    assert.match(components, /^      PLATFORM_COMPONENT_SIGNING_KEY: \$\{\{ secrets\.PLATFORM_COMPONENT_SIGNING_KEY \}\}$/m, platform);
+    const caller = platformWorkflow('stable', platform).split(/^  platform_components:$/m)[1].split(/^  [\w-]+:$/m)[0];
+    assert.doesNotMatch(caller, /PLATFORM_COMPONENT_SIGNING_KEY/);
+    assert.match(caller, /source_artifact_key: \$\{\{ secrets\.SOURCE_ARTIFACT_KEY \}\}/);
+    assert.match(caller, /release_token: \$\{\{ !startsWith\(github\.ref, 'refs\/tags\/build-request-signing-'\)/);
   }
 });
 
