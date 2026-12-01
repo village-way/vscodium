@@ -502,7 +502,7 @@ test('portal builds sign in an isolated job with the configured signer', { skip:
 
   for (const platform of ['linux', 'macos', 'windows']) {
     const caller = platformWorkflow('stable', platform).split(/^  platform_components:$/m)[1].split(/^  [\w-]+:$/m)[0];
-    assert.doesNotMatch(caller, /PLATFORM_COMPONENT_SIGNING_KEY/);
+    assert.match(caller, /^      PLATFORM_COMPONENT_SIGNING_KEY: \$\{\{ secrets\.PLATFORM_COMPONENT_SIGNING_KEY \}\}$/m, platform);
     assert.match(caller, /source_artifact_key: \$\{\{ secrets\.SOURCE_ARTIFACT_KEY \}\}/);
     assert.match(caller, /release_token: \$\{\{ !startsWith\(github\.ref, 'refs\/tags\/build-request-signing-'\)/);
   }
