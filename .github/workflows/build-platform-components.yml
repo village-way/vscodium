@@ -4,7 +4,7 @@ on:
     outputs:
       builtin_inputs:
         description: Whether the pinned source accepts signed platform inputs
-        value: ${{ jobs.build.outputs.builtin_inputs }}
+        value: ${{ jobs.build.outputs.builtin_inputs || jobs.build_candidates.outputs.builtin_inputs }}
     inputs:
       platform: {type: string, required: true}
       source_commit: {type: string, required: true}
@@ -13,11 +13,13 @@ on:
       assets_repository: {type: string, required: true}
       release_version: {type: string, required: true}
       office_component_version: {type: string, required: false}
+      delivery_profile: {type: string, default: default}
       generate_assets: {type: boolean, required: true}
     secrets:
       source_key: {required: false}
       app_key: {required: false}
-      PLATFORM_COMPONENT_SIGNING_KEY: {required: false}
+      source_artifact_key: {required: false}
+      PLATFORM_COMPONENT_SIGNING_KEY: {required: false} # Provided by the signing environment
       release_token: {required: false}
 
 permissions:
@@ -25,10 +27,11 @@ permissions:
 
 jobs:
   build:
+    if: ${{ !startsWith(github.ref, 'refs/tags/build-request-signing-') }}
     environment: office-component-signing
     outputs:
       builtin_inputs: ${{ steps.recipe.outputs.builtin_inputs }}
-    strategy:
+    strategy: &platform_matrix
       fail-fast: false
       matrix:
         include: >-
@@ -49,31 +52,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     steps:
-      - name: Verify the approved portal signing request
-        if: startsWith(github.ref, 'refs/tags/build-request-signing-')
-        shell: bash
-        env:
-          BUILD_ACTOR_ID: ${{ vars.PLATFORM_COMPONENT_BUILD_ACTOR_ID }}
-          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
-          APPROVED_REPOSITORY: ${{ vars.SOURCE_REPOSITORY }}
-          REQUESTED_SOURCE: ${{ inputs.source_commit }}
-          APPROVED_SOURCE_SHAS: ${{ vars.PLATFORM_COMPONENT_APPROVED_SOURCE_SHAS }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ||
-                ! "$BUILD_ACTOR_ID" =~ ^[0-9]+$ || "$GITHUB_ACTOR_ID" != "$BUILD_ACTOR_ID" ||
-                -z "$APPROVED_REPOSITORY" || "$SOURCE_REPOSITORY" != "$APPROVED_REPOSITORY" ]]; then
-            echo 'This Office signing tag requires a dispatch from the approved build App and source repository.' >&2
-            exit 1
-          fi
-          if [[ "$REQUESTED_SOURCE" =~ ^[a-f0-9]{40}$ ]]; then
-            approved_sources=${APPROVED_SOURCE_SHAS//$'\n'/ }
-            read -r -a approved <<< "$approved_sources"
-            for sha in "${approved[@]}"; do
-              if [[ "$sha" == "$REQUESTED_SOURCE" ]]; then exit 0; fi
-            done
-          fi
-          echo 'The Office signing source commit is not approved.' >&2
-          exit 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
@@ -88,49 +66,14 @@ jobs:
           app-key: ${{ secrets.app_key }}
           app-owner: ${{ github.repository_owner }}
           app-repositories: ${{ vars.SOURCE_APP_REPOSITORIES }}
-      - name: Read the pinned component recipe
+      - uses: ./.build-entry/prepare-platform-components
         id: recipe
-        shell: bash
-        env:
-          SOURCE_SUBDIR: ${{ inputs.source_subdir }}
-          REQUESTED_SOURCE: ${{ inputs.source_commit }}
-          RESOLVED_SOURCE: ${{ steps.sources.outputs.source-commit }}
-          OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
-        run: |
-          [[ "$REQUESTED_SOURCE" =~ ^[a-f0-9]{40}$ && "$RESOLVED_SOURCE" == "$REQUESTED_SOURCE" ]]
-          source_directory="build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}"
-          test -d "$source_directory"
-          recipe="$source_directory/scripts/office/build-release-components.py"
-          if [[ -n "$OFFICE_COMPONENT_VERSION" ]] && ! grep -Fq ZL_OFFICE_COMPONENT_VERSION "$recipe"; then
-            echo 'The pinned source does not support an independent Office component version' >&2
-            exit 1
-          fi
-          if [[ -f "$recipe" ]]; then
-            echo 'available=true' >> "$GITHUB_OUTPUT"
-            if grep -Fq download-builtins "$recipe"; then
-              echo 'builtin_inputs=true' >> "$GITHUB_OUTPUT"
-            fi
-          fi
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: steps.recipe.outputs.available == 'true'
         with:
-          node-version: '24'
-          architecture: ${{ matrix.arch }}
-          package-manager-cache: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        if: steps.recipe.outputs.available == 'true'
-        with:
-          python-version: '3.11'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: steps.recipe.outputs.available == 'true'
-        with:
-          bun-version: '1.3.14'
-          no-cache: true
-      - name: Install native archive tools
-        if: steps.recipe.outputs.available == 'true' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libarchive-tools
+          source-subdir: ${{ inputs.source_subdir }}
+          source-commit: ${{ inputs.source_commit }}
+          resolved-source: ${{ steps.sources.outputs.source-commit }}
+          office-component-version: ${{ inputs.office_component_version }}
+          arch: ${{ matrix.arch }}
       - name: Build and validate platform components
         if: steps.recipe.outputs.available == 'true'
         shell: bash
@@ -141,6 +84,7 @@ jobs:
           ASSETS_REPOSITORY: ${{ inputs.assets_repository }}
           RELEASE_VERSION: ${{ inputs.release_version }}
           ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
+          ZHANLU_DELIVERY_PROFILE: ${{ inputs.delivery_profile }}
           GENERATE_ASSETS: ${{ inputs.generate_assets }}
           ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
           PLATFORM_COMPONENT_SIGNING_KEY_ID: ${{ vars.PLATFORM_COMPONENT_SIGNING_KEY_ID }}
@@ -152,6 +96,186 @@ jobs:
           python -B "build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/office/build-release-components.py" "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: steps.recipe.outputs.available == 'true' && inputs.generate_assets
+        with:
+          name: platform-components-${{ matrix.target }}
+          path: ${{ runner.temp }}/platform-components/${{ matrix.target }}/*.zip
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  build_candidates:
+    if: startsWith(github.ref, 'refs/tags/build-request-signing-')
+    outputs:
+      available: ${{ steps.recipe.outputs.available }}
+      builtin_inputs: ${{ steps.recipe.outputs.builtin_inputs }}
+    strategy: *platform_matrix
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.build-entry/checkout-build-inputs
+        id: sources
+        with:
+          source-repository: ${{ inputs.source_repository }}
+          source-ref: ${{ inputs.source_commit }}
+          source-key: ${{ secrets.source_key }}
+          app-client-id: ${{ vars.SOURCE_APP_CLIENT_ID }}
+          app-key: ${{ secrets.app_key }}
+          app-owner: ${{ github.repository_owner }}
+          app-repositories: ${{ vars.SOURCE_APP_REPOSITORIES }}
+      - uses: ./.build-entry/prepare-platform-components
+        id: recipe
+        with:
+          source-subdir: ${{ inputs.source_subdir }}
+          source-commit: ${{ inputs.source_commit }}
+          resolved-source: ${{ steps.sources.outputs.source-commit }}
+          office-component-version: ${{ inputs.office_component_version }}
+          arch: ${{ matrix.arch }}
+      - name: Build Office candidates with a temporary key
+        if: steps.recipe.outputs.available == 'true'
+        shell: bash
+        env:
+          SOURCE_SUBDIR: ${{ inputs.source_subdir }}
+          SOURCE_COMMIT: ${{ steps.sources.outputs.source-commit }}
+          COMPONENT_TARGET: ${{ matrix.target }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/office-candidates.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir "$work/bundles"
+          openssl genpkey -algorithm ED25519 -out "$work/key.pem"
+          openssl pkey -in "$work/key.pem" -pubout -out "$work/bundles/candidate-public.pem"
+          export PLATFORM_COMPONENT_SIGNING_KEY_ID=candidate
+          export PLATFORM_COMPONENT_SIGNING_KEY="$(cat "$work/key.pem")"
+          export ZL_OFFICE_COMPONENT_PUBLIC_KEYS="$(node -p 'JSON.stringify({ candidate: require("node:fs").readFileSync(process.argv[1], "utf8") })' "$work/bundles/candidate-public.pem")"
+          python -B "build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/office/build-release-components.py" \
+            --source build-source --source-commit "$SOURCE_COMMIT" --target "$COMPONENT_TARGET" \
+            --output "$work/bundles"
+          mv "$work/bundles" "$RUNNER_TEMP/office-candidates"
+      - name: Encrypt Office candidate bundles
+        if: steps.recipe.outputs.available == 'true'
+        shell: bash
+        env:
+          SOURCE_ARTIFACT_KEY: ${{ secrets.source_artifact_key }}
+        run: |
+          mkdir "$RUNNER_TEMP/office-candidate-transport"
+          for asset in "$RUNNER_TEMP/office-candidates"/*.zip "$RUNNER_TEMP/office-candidates/candidate-public.pem"; do
+            node scripts/source-artifact.mjs encrypt "$asset" "$RUNNER_TEMP/office-candidate-transport/${asset##*/}.enc"
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: steps.recipe.outputs.available == 'true'
+        with:
+          name: office-candidates-${{ matrix.target }}
+          path: ${{ runner.temp }}/office-candidate-transport/*.enc
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  sign_components:
+    needs: build_candidates
+    if: needs.build_candidates.outputs.available == 'true'
+    environment: office-component-signing
+    permissions:
+      contents: write
+    strategy: *platform_matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Verify the approved portal signing request
+        shell: bash
+        env:
+          BUILD_ACTOR_ID: ${{ vars.PLATFORM_COMPONENT_BUILD_ACTOR_ID }}
+          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+          APPROVED_REPOSITORY: ${{ vars.SOURCE_REPOSITORY }}
+          REQUEST_ID: ${{ github.event.inputs.portal_request_id }}
+          REQUESTED_SOURCE: ${{ inputs.source_commit }}
+          SIGNER_COMMIT: ${{ vars.PLATFORM_COMPONENT_SIGNER_COMMIT }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ||
+                ! "$BUILD_ACTOR_ID" =~ ^[0-9]+$ || "$GITHUB_ACTOR_ID" != "$BUILD_ACTOR_ID" ||
+                -z "$APPROVED_REPOSITORY" || "$SOURCE_REPOSITORY" != "$APPROVED_REPOSITORY" ]]; then
+            echo 'This Office signing tag requires a dispatch from the approved build App and source repository.' >&2
+            exit 1
+          fi
+          if [[ ! "$REQUEST_ID" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ||
+                ! "$REQUESTED_SOURCE" =~ ^[a-f0-9]{40}$ ||
+                "$GITHUB_REF" != "refs/tags/build-request-signing-$REQUEST_ID-$REQUESTED_SOURCE" ]]; then
+            echo 'The Office signing tag does not match the confirmed request and source commit.' >&2
+            exit 1
+          fi
+          if [[ ! "$SIGNER_COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'Configure an approved Office component signer commit.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.build-entry/checkout-build-inputs
+        id: sources
+        with:
+          source-repository: ${{ inputs.source_repository }}
+          source-ref: ${{ inputs.source_commit }}
+          source-key: ${{ secrets.source_key }}
+          companion-repository: ${{ inputs.source_repository }}
+          companion-ref: ${{ vars.PLATFORM_COMPONENT_SIGNER_COMMIT }}
+          companion-key: ${{ secrets.source_key }}
+          app-client-id: ${{ vars.SOURCE_APP_CLIENT_ID }}
+          app-key: ${{ secrets.app_key }}
+          app-owner: ${{ github.repository_owner }}
+          app-repositories: ${{ vars.SOURCE_APP_REPOSITORIES }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: office-candidates-${{ matrix.target }}
+          path: ${{ runner.temp }}/office-candidate-transport
+      - name: Decrypt Office candidate bundles
+        shell: bash
+        env:
+          SOURCE_ARTIFACT_KEY: ${{ secrets.source_artifact_key }}
+        run: |
+          shopt -s nullglob dotglob
+          files=("$RUNNER_TEMP/office-candidate-transport"/*)
+          test "${#files[@]}" -eq 4
+          mkdir "$RUNNER_TEMP/office-candidates"
+          for asset in "${files[@]}"; do
+            name="${asset##*/}"
+            [[ -f "$asset" && ! -L "$asset" && "$name" =~ ^[A-Za-z0-9._-]+\.(zip|pem)\.enc$ ]]
+            node scripts/source-artifact.mjs decrypt "$asset" "$RUNNER_TEMP/office-candidates/${name%.enc}"
+          done
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.3.14'
+          no-cache: true
+      - name: Sign and validate Office components using the pinned signer
+        shell: bash
+        env:
+          SOURCE_SUBDIR: ${{ inputs.source_subdir }}
+          SOURCE_COMMIT: ${{ steps.sources.outputs.source-commit }}
+          COMPONENT_TARGET: ${{ matrix.target }}
+          ASSETS_REPOSITORY: ${{ inputs.assets_repository }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
+          ZHANLU_DELIVERY_PROFILE: ${{ inputs.delivery_profile }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+          ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
+          PLATFORM_COMPONENT_SIGNING_KEY_ID: ${{ vars.PLATFORM_COMPONENT_SIGNING_KEY_ID }}
+          PLATFORM_COMPONENT_SIGNING_KEY: ${{ secrets.PLATFORM_COMPONENT_SIGNING_KEY }}
+          GH_TOKEN: ${{ !inputs.generate_assets && (inputs.assets_repository == github.repository && github.token || secrets.release_token) || '' }}
+        run: |
+          args=(--source companion-source --locks-source build-source --source-commit "$SOURCE_COMMIT"
+                --target "$COMPONENT_TARGET" --input "$RUNNER_TEMP/office-candidates"
+                --output "$RUNNER_TEMP/platform-components/$COMPONENT_TARGET")
+          if [[ "$GENERATE_ASSETS" != true ]]; then args+=(--publish); fi
+          python3 -B "companion-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/office/build-release-components.py" \
+            finalize-candidates "${args[@]}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: inputs.generate_assets
         with:
           name: platform-components-${{ matrix.target }}
           path: ${{ runner.temp }}/platform-components/${{ matrix.target }}/*.zip

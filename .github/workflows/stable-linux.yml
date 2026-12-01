@@ -1068,6 +1068,8 @@ jobs:
   platform_components:
     needs: check
     if: inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets
+    permissions:
+      contents: write
     uses: ./.github/workflows/build-platform-components.yml
     with:
       platform: linux
@@ -1077,12 +1079,13 @@ jobs:
       assets_repository: ${{ inputs.assets_repository || github.event.client_payload.assets_repository || github.repository }}
       release_version: ${{ needs.check.outputs.RELEASE_VERSION }}
       office_component_version: ${{ inputs.office_component_version }}
+      delivery_profile: ${{ inputs.delivery_profile || github.event.client_payload.delivery_profile || 'default' }}
       generate_assets: ${{ inputs.generate_assets || false }}
     secrets:
       source_key: ${{ inputs.private_source_repository != '' && secrets.PRIVATE_SOURCE_DEPLOY_KEY || '' }}
       app_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      PLATFORM_COMPONENT_SIGNING_KEY: ${{ secrets.PLATFORM_COMPONENT_SIGNING_KEY }}
-      release_token: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+      source_artifact_key: ${{ secrets.SOURCE_ARTIFACT_KEY }}
+      release_token: ${{ !startsWith(github.ref, 'refs/tags/build-request-signing-') && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
   office_plugin:
     needs: [check, build, platform_components]
