@@ -147,15 +147,15 @@ jobs:
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/office-candidates.XXXXXXXX")"
           trap 'rm -rf -- "$work"' EXIT
-          mkdir "$work/bundles"
           openssl genpkey -algorithm ED25519 -out "$work/key.pem"
-          openssl pkey -in "$work/key.pem" -pubout -out "$work/bundles/candidate-public.pem"
+          openssl pkey -in "$work/key.pem" -pubout -out "$work/candidate-public.pem"
           export PLATFORM_COMPONENT_SIGNING_KEY_ID=candidate
           export PLATFORM_COMPONENT_SIGNING_KEY="$(cat "$work/key.pem")"
-          export ZL_OFFICE_COMPONENT_PUBLIC_KEYS="$(node -p 'JSON.stringify({ candidate: require("node:fs").readFileSync(process.argv[1], "utf8") })' "$work/bundles/candidate-public.pem")"
+          export ZL_OFFICE_COMPONENT_PUBLIC_KEYS="$(node -p 'JSON.stringify({ candidate: require("node:fs").readFileSync(process.argv[1], "utf8") })' "$work/candidate-public.pem")"
           python -B "build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/office/build-release-components.py" \
             --source build-source --source-commit "$SOURCE_COMMIT" --target "$COMPONENT_TARGET" \
             --output "$work/bundles"
+          mv "$work/candidate-public.pem" "$work/bundles/"
           mv "$work/bundles" "$RUNNER_TEMP/office-candidates"
       - name: Encrypt Office candidate bundles
         if: steps.recipe.outputs.available == 'true'
