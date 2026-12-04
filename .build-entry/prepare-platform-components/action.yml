@@ -62,7 +62,7 @@ runs:
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       if: steps.recipe.outputs.available == 'true'
       with:
-        bun-version: '1.3.14'
+        bun-version-file: ${{ github.action_path }}/../.bun-version
         no-cache: true
     - name: Install native archive tools
       if: steps.recipe.outputs.available == 'true' && runner.os == 'Linux'
