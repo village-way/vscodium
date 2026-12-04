@@ -27,6 +27,12 @@ Download jobs authenticate the archive in the same repository/run context before
 extracting it. Retry jobs from the same run before rotating the key, or start a
 fresh run after rotation. Source archives and source maps are not release assets.
 
+Initialize the private intermediate store with a permanent default branch
+before the first build. Transport probes use a separate per-attempt ref and
+attempt to remove it immediately. Build jobs keep encrypted intermediates
+available for retries during the configured retention window. A private
+scheduled maintenance job handles expired refs independently of the build.
+
 Git credentials are supplied per command, without credential-bearing URLs or
 persistent helpers. Build-security tests run without production secrets on Linux,
 Windows and macOS. These controls protect public artifacts; the CI platform and

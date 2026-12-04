@@ -635,35 +635,3 @@ jobs:
       source_artifact_key: ${{ secrets.SOURCE_ARTIFACT_KEY }}
       PLATFORM_COMPONENT_SIGNING_KEY: ${{ secrets.PLATFORM_COMPONENT_SIGNING_KEY }}
       release_token: ${{ !startsWith(github.ref, 'refs/tags/build-request-signing-') && secrets.STRONGER_GITHUB_TOKEN || '' }}
-
-  # zhanlu_change start - delete the run-scoped private intermediate branch once consumers finish
-  cleanup_private_intermediate:
-    needs:
-      - compile
-      - build
-    if: >-
-      always() &&
-      (vars.SOURCE_STORAGE_REPOSITORY != '' || inputs.private_source_repository != '') &&
-      needs.compile.result != 'skipped' &&
-      (
-        needs.compile.result != 'success' ||
-        (
-          needs.build.result != 'failure' &&
-          needs.build.result != 'cancelled'
-        )
-      )
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false # zhanlu_change - no tokens in Git configuration
-          ref: ${{ env.GITHUB_BRANCH }}
-
-      - name: Clean up private compile intermediate
-        shell: bash
-        env:
-          PRIVATE_SOURCE_REPOSITORY: ${{ env.SOURCE_STORAGE_REPOSITORY }}
-          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
-        run: bash .build-entry/private-git.sh node .build-entry/private-source-artifact.mjs delete
-  # zhanlu_change end

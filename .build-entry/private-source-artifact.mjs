@@ -22,16 +22,9 @@ function git(cwd, args) {
   return result.stdout.trim();
 }
 
-function validateTarget(target) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(target.repository ?? '') ||
-      !/^[0-9]{1,20}$/.test(target.runId ?? '')) {
-    throw new Error('Invalid private artifact identity');
-  }
-}
-
 export function validateIdentity(identity) {
-  validateTarget(identity);
-  if (!SHA1.test(identity.sourceCommit ?? '') ||
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(identity.repository ?? '') ||
+      !/^[0-9]{1,20}$/.test(identity.runId ?? '') || !SHA1.test(identity.sourceCommit ?? '') ||
       !SHA1.test(identity.workflowCommit ?? '') || !SHA256.test(identity.profileDigest ?? '')) {
     throw new Error('Invalid private artifact identity');
   }
@@ -59,9 +52,13 @@ export function validateManifest(manifest, identity) {
   }
 }
 
-function storeCheckout(directory, identity, remote) {
-  validateIdentity(identity);
-  const ref = `refs/heads/build-artifacts/${identity.runId}`;
+function storageRef(runId, probeId) {
+  if (probeId === undefined) return `refs/heads/build-artifacts/${runId}`;
+  if (!/^[1-9][0-9]{0,9}-[a-f0-9]{16}$/.test(probeId)) throw new Error('Invalid private probe identity');
+  return `refs/heads/build-probes/${runId}/${probeId}`;
+}
+
+function storeCheckout(directory, ref, remote) {
   git(directory, ['init', '--quiet']);
   // Windows checkout must preserve ciphertext bytes exactly, including small probe files.
   git(directory, ['config', 'core.autocrlf', 'false']);
@@ -73,11 +70,12 @@ function storeCheckout(directory, identity, remote) {
   } else {
     git(directory, ['checkout', '--quiet', '--orphan', 'artifact']);
   }
-  return { ref, exists };
+  return exists;
 }
 
-export function uploadArtifact(input, identity, { remote, chunkBytes = MAX_CHUNK, batchChunks = 4 } = {}) {
+export function uploadArtifact(input, identity, { remote, chunkBytes = MAX_CHUNK, batchChunks = 4, probeId } = {}) {
   validateIdentity(identity);
+  const ref = storageRef(identity.runId, probeId);
   if (!Number.isSafeInteger(chunkBytes) || chunkBytes < 1 || chunkBytes > MAX_CHUNK ||
       !Number.isSafeInteger(batchChunks) || batchChunks < 1 || batchChunks > 4 ||
       !fs.lstatSync(input).isFile() || fs.statSync(input).size <= 0) {
@@ -86,7 +84,7 @@ export function uploadArtifact(input, identity, { remote, chunkBytes = MAX_CHUNK
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'private-build-store-'));
   let descriptor;
   try {
-    const { ref } = storeCheckout(directory, identity, remote ?? `https://github.com/${identity.repository}.git`);
+    storeCheckout(directory, ref, remote ?? `https://github.com/${identity.repository}.git`);
     git(directory, ['config', 'user.name', 'build-storage']);
     git(directory, ['config', 'user.email', 'build-storage@users.noreply.github.com']);
     for (const entry of fs.readdirSync(directory)) {
@@ -133,14 +131,15 @@ export function uploadArtifact(input, identity, { remote, chunkBytes = MAX_CHUNK
   }
 }
 
-export function downloadArtifact(output, identity, { remote } = {}) {
+export function downloadArtifact(output, identity, { remote, probeId } = {}) {
   validateIdentity(identity);
+  const ref = storageRef(identity.runId, probeId);
   if (fs.existsSync(output)) throw new Error('Private artifact output already exists');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'private-build-read-'));
   const temporary = `${output}.private-${process.pid}`;
   let descriptor;
   try {
-    const { exists } = storeCheckout(directory, identity, remote ?? `https://github.com/${identity.repository}.git`);
+    const exists = storeCheckout(directory, ref, remote ?? `https://github.com/${identity.repository}.git`);
     if (!exists) throw new Error('Private compile artifact is not available');
     let manifest;
     try {
@@ -177,37 +176,22 @@ export function downloadArtifact(output, identity, { remote } = {}) {
   }
 }
 
-export function deleteArtifact(target, { remote } = {}) {
-  validateTarget(target);
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'private-build-clean-'));
-  try {
-    const ref = `refs/heads/build-artifacts/${target.runId}`;
-    const resolvedRemote = remote ?? `https://github.com/${target.repository}.git`;
-    git(directory, ['init', '--quiet']);
-    git(directory, ['remote', 'add', 'origin', resolvedRemote]);
-    if (git(directory, ['ls-remote', '--heads', 'origin', ref]) === '') {
-      return { deleted: false, ref };
-    }
-    const head = git(directory, ['ls-remote', '--symref', 'origin', 'HEAD']);
-    if (head.split(/\r?\n/)[0] === `ref: ${ref}\tHEAD`) {
-      console.error(`Skipping deletion of default branch ${ref}; initialize a persistent default branch on the private storage repository.`);
-      return { deleted: false, ref, skippedReason: 'default-branch' };
-    }
-    git(directory, ['push', '--quiet', 'origin', `:${ref}`]);
-    return { deleted: true, ref };
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
+function deleteProbe(directory, identity, probeId, commit) {
+  const ref = storageRef(identity.runId, probeId);
+  const remote = `https://github.com/${identity.repository}.git`;
+  git(directory, ['init', '--quiet']);
+  const head = git(directory, ['ls-remote', '--symref', remote, 'HEAD']);
+  if (head.split(/\r?\n/)[0] === `ref: ${ref}\tHEAD`) {
+    throw new Error('Private intermediate storage needs a permanent default branch');
   }
+  git(directory, ['push', '--quiet', `--force-with-lease=${ref}:${commit}`, remote, `:${ref}`]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    const target = {
+    const identity = {
       repository: process.env.PRIVATE_SOURCE_REPOSITORY,
       runId: process.env.GITHUB_RUN_ID,
-    };
-    const identity = {
-      ...target,
       sourceCommit: process.env.SOURCE_COMMIT,
       workflowCommit: process.env.GITHUB_SHA,
       profileDigest: process.env.ZHANLU_DELIVERY_PROFILE_DIGEST,
@@ -217,42 +201,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     }
     const [mode, file] = process.argv.slice(2);
     if (mode === 'probe' && process.argv.length === 3) {
+      const attempt = process.env.GITHUB_RUN_ATTEMPT;
+      if (!/^[1-9][0-9]{0,9}$/.test(attempt ?? '')) throw new Error('Invalid workflow run attempt');
+      const probeId = `${attempt}-${crypto.randomBytes(8).toString('hex')}`;
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'private-build-probe-'));
-      let uploaded = false;
-      let cleaned = false;
+      let commit;
       try {
         const input = path.join(directory, 'probe');
         const output = path.join(directory, 'restored');
         const bytes = crypto.randomBytes(32);
         fs.writeFileSync(input, bytes);
-        uploadArtifact(input, identity);
-        uploaded = true;
-        downloadArtifact(output, identity);
+        ({ commit } = uploadArtifact(input, identity, { probeId }));
+        downloadArtifact(output, identity, { probeId });
         if (!fs.readFileSync(output).equals(bytes)) throw new Error('Private transport probe mismatch');
-        deleteArtifact(target);
-        cleaned = true;
         console.log('Private intermediate transport read/write probe passed');
       } finally {
-        if (uploaded && !cleaned) {
+        if (commit) {
           try {
-            deleteArtifact(target);
+            deleteProbe(directory, identity, probeId, commit);
           } catch {
-            // Preserve the original probe failure if best-effort cleanup also fails.
+            // An interrupted or blocked probe deletion is handled by scheduled maintenance.
+            console.warn('::warning::Private transport probe could not be removed. Check the permanent default branch and retention job.');
           }
         }
         fs.rmSync(directory, { recursive: true, force: true });
       }
-    } else if (mode === 'delete' && process.argv.length === 3) {
-      const result = deleteArtifact(target);
-      if (result.deleted) {
-        console.log(`Protected intermediate delete complete: ${result.ref}`);
-      } else if (result.skippedReason === 'default-branch') {
-        console.log(`Protected intermediate delete skipped (default branch): ${result.ref}`);
-      } else {
-        console.log(`Protected intermediate already absent: ${result.ref}`);
-      }
     } else if (!file || !['upload', 'download'].includes(mode) || process.argv.length !== 4) {
-      throw new Error('Expected probe|delete or upload|download and one protected artifact path');
+      throw new Error('Expected probe or upload|download and one protected artifact path');
     } else {
       const result = mode === 'upload' ? uploadArtifact(file, identity) : downloadArtifact(file, identity);
       console.log(`Protected intermediate ${mode} complete: ${result.commit}`);

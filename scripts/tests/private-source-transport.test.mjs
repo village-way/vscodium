@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { uploadArtifact, downloadArtifact, deleteArtifact, validateManifest } from '../../.build-entry/private-source-artifact.mjs';
+import { uploadArtifact, downloadArtifact, validateManifest } from '../../.build-entry/private-source-artifact.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const identity = {
@@ -128,51 +128,29 @@ test('private store CLI applies repository rewrite per command without modern Gi
   const env = {
     ...process.env, PRIVATE_TEST_REMOTE: remote.replaceAll('\\', '/'),
     PRIVATE_SOURCE_REPOSITORY: identity.repository, PRIVATE_SOURCE_TRANSPORT_VERIFIED: identity.repository,
-    GITHUB_RUN_ID: identity.runId, GITHUB_SHA: identity.workflowCommit,
+    GITHUB_RUN_ID: identity.runId, GITHUB_RUN_ATTEMPT: '2', GITHUB_SHA: identity.workflowCommit,
     SOURCE_COMMIT: identity.sourceCommit, ZHANLU_DELIVERY_PROFILE_DIGEST: identity.profileDigest,
     GIT_SSH_COMMAND: `"${client.replaceAll('\\', '/')}"`, GIT_SSH_VARIANT: 'ssh', GIT_TERMINAL_PROMPT: '0',
   };
   delete env.GIT_CONFIG_COUNT;
-  const result = spawnSync(process.execPath, [path.join(root, '.build-entry/private-source-artifact.mjs'), 'probe'], { cwd: directory, env, encoding: 'utf8', timeout: 30000 });
+  const entry = path.join(root, '.build-entry/private-source-artifact.mjs');
+  const payload = path.join(directory, 'payload');
+  const restored = path.join(directory, 'restored');
+  fs.writeFileSync(payload, 'intermediate bytes');
+  const uploaded = spawnSync(process.execPath, [entry, 'upload', payload], { cwd: directory, env, encoding: 'utf8', timeout: 30000 });
+  assert.equal(uploaded.status, 0, uploaded.stderr);
+  git(directory, '--git-dir', remote, 'symbolic-ref', 'HEAD', 'refs/heads/build-artifacts/12345');
+  const publishedRef = git(directory, '--git-dir', remote, 'show-ref', '--heads');
+  assert.match(publishedRef, /refs\/heads\/build-artifacts\/12345$/);
+
+  const result = spawnSync(process.execPath, [entry, 'probe'], { cwd: directory, env, encoding: 'utf8', timeout: 30000 });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /read\/write probe passed/);
-  assert.equal(git(directory, '--git-dir', remote, 'for-each-ref', '--format=%(refname)'), '');
-  const payload = path.join(directory, 'payload');
-  fs.writeFileSync(payload, 'intermediate bytes');
-  const uploaded = spawnSync(process.execPath, [path.join(root, '.build-entry/private-source-artifact.mjs'), 'upload', payload], { cwd: directory, env, encoding: 'utf8', timeout: 30000 });
-  assert.equal(uploaded.status, 0, uploaded.stderr);
-  assert.equal(git(directory, '--git-dir', remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/build-artifacts/12345');
-  const deleteEnv = { ...env };
-  delete deleteEnv.SOURCE_COMMIT;
-  delete deleteEnv.GITHUB_SHA;
-  delete deleteEnv.ZHANLU_DELIVERY_PROFILE_DIGEST;
-  const deleted = spawnSync(process.execPath, [path.join(root, '.build-entry/private-source-artifact.mjs'), 'delete'], { cwd: directory, env: deleteEnv, encoding: 'utf8', timeout: 30000 });
-  assert.equal(deleted.status, 0, deleted.stderr);
-  assert.match(deleted.stdout, /delete complete: refs\/heads\/build-artifacts\/12345/);
-  assert.equal(git(directory, '--git-dir', remote, 'for-each-ref', '--format=%(refname)'), '');
-  const alreadyAbsent = spawnSync(process.execPath, [path.join(root, '.build-entry/private-source-artifact.mjs'), 'delete'], { cwd: directory, env: deleteEnv, encoding: 'utf8', timeout: 30000 });
-  assert.equal(alreadyAbsent.status, 0, alreadyAbsent.stderr);
-  assert.match(alreadyAbsent.stdout, /already absent: refs\/heads\/build-artifacts\/12345/);
-});
+  assert.equal(git(directory, '--git-dir', remote, 'show-ref', '--heads'), publishedRef);
 
-test('deleteArtifact removes only the target run branch, is idempotent, and skips the remote default branch', t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'private-delete-test-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const remote = path.join(directory, 'private.git');
-  git(directory, 'init', '--bare', '--quiet', remote);
-  const input = path.join(directory, 'ciphertext');
-  fs.writeFileSync(input, 'protected bytes');
-  const other = { ...identity, runId: '67890' };
-  uploadArtifact(input, identity, { remote });
-  uploadArtifact(input, other, { remote });
-  assert.deepEqual(deleteArtifact(identity, { remote }), { deleted: true, ref: 'refs/heads/build-artifacts/12345' });
-  assert.equal(git(directory, '--git-dir', remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/build-artifacts/67890');
-  assert.deepEqual(deleteArtifact(identity, { remote }), { deleted: false, ref: 'refs/heads/build-artifacts/12345' });
-  // Simulate an uninitialized GitHub storage repo whose HEAD points to the first pushed run branch.
-  git(directory, '--git-dir', remote, 'symbolic-ref', 'HEAD', 'refs/heads/build-artifacts/67890');
-  assert.deepEqual(deleteArtifact(other, { remote }), { deleted: false, ref: 'refs/heads/build-artifacts/67890', skippedReason: 'default-branch' });
-  assert.equal(git(directory, '--git-dir', remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/build-artifacts/67890');
-  assert.throws(() => deleteArtifact({ repository: identity.repository, runId: '../main' }, { remote }));
+  const downloaded = spawnSync(process.execPath, [entry, 'download', restored], { cwd: directory, env, encoding: 'utf8', timeout: 30000 });
+  assert.equal(downloaded.status, 0, downloaded.stderr);
+  assert.equal(fs.readFileSync(restored, 'utf8'), 'intermediate bytes');
 });
 
 test('all stable source producers and consumers require private storage without a public fallback', () => {
@@ -214,41 +192,4 @@ test('all stable source producers and consumers require private storage without 
   }
   assert.equal(uploads, 2);
   assert.equal(downloads, 4);
-});
-
-test('stable Linux and Windows workflows clean up completed run branches while preserving consumer retries', () => {
-  const cases = [
-    ['linux', ['compile', 'build', 'reh_linux', 'reh_alpine']],
-    ['windows', ['compile', 'build']],
-  ];
-  for (const [platform, requiredNeeds] of cases) {
-    const workflow = fs.readFileSync(path.join(root, '.github/workflows', `stable-${platform}.yml`), 'utf8').replaceAll('\r\n', '\n');
-    const job = workflow.split('\n  cleanup_private_intermediate:\n')[1];
-    assert.ok(job, `${platform} workflow must define cleanup_private_intermediate`);
-    const needsSection = job.match(/^    needs:\n([\s\S]*?)\n    if:/m)?.[1] ?? '';
-    const declaredNeeds = needsSection.split('\n').map(line => line.trim().replace(/^- /, '')).filter(Boolean);
-    assert.deepEqual(declaredNeeds, requiredNeeds, platform);
-    assert.match(job, /persist-credentials: false/);
-    assert.match(job, /PRIVATE_SOURCE_REPOSITORY: \$\{\{ env\.SOURCE_STORAGE_REPOSITORY \}\}/);
-    assert.match(job, /private-git\.sh node \.build-entry\/private-source-artifact\.mjs delete/);
-    const condition = job.match(/^    if: >-\n([\s\S]*?)\n    runs-on:/m)?.[1]?.replace(/\s+/g, ' ').trim();
-    assert.ok(condition, `${platform} cleanup job must define a folded if condition`);
-    assert.doesNotMatch(condition, /\benv\./, 'job-level if must not reference workflow env');
-    const evaluate = results => Function('always', 'vars', 'inputs', 'needs', `return ${condition}`)(
-      () => true,
-      { SOURCE_STORAGE_REPOSITORY: 'example/private-build' },
-      { private_source_repository: '' },
-      Object.fromEntries(requiredNeeds.map(name => [name, { result: results[name] ?? 'success' }])),
-    );
-    assert.equal(evaluate({ compile: 'success' }), true, `${platform}: cleans up after green consumers`);
-    assert.equal(evaluate({ compile: 'failure', build: 'skipped', reh_linux: 'skipped', reh_alpine: 'skipped' }), true, `${platform}: cleans up partial compile upload`);
-    assert.equal(evaluate({ compile: 'skipped', build: 'skipped', reh_linux: 'skipped', reh_alpine: 'skipped' }), false, `${platform}: skips when compile did not run`);
-    assert.equal(evaluate({ compile: 'success', build: 'failure' }), false, `${platform}: preserves branch for failed consumer retry`);
-    assert.equal(evaluate({ compile: 'success', build: 'cancelled' }), false, `${platform}: preserves branch for cancelled consumer retry`);
-    if (platform === 'linux') {
-      assert.equal(evaluate({ compile: 'success', reh_linux: 'failure' }), false, 'linux: preserves branch when reh_linux fails');
-      assert.equal(evaluate({ compile: 'success', reh_alpine: 'failure' }), false, 'linux: preserves branch when reh_alpine fails');
-      assert.equal(evaluate({ compile: 'success', reh_linux: 'skipped', reh_alpine: 'skipped' }), true, 'linux: cleans up when optional consumers were skipped');
-    }
-  }
 });
