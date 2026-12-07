@@ -23,3 +23,39 @@ jobs:
           node-version: '24'
       - run: node --test scripts/tests/*.test.mjs
         shell: bash
+
+  bun-toolchain:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        version: ['1.3.14', '1.4.4']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare pinned source
+        shell: bash
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          git init -q .source-repo
+          cd .source-repo
+          mkdir workspace
+          printf '{"packageManager":"bun@%s"}\n' "$VERSION" > workspace/package.json
+          touch workspace/bun.lock
+          git add workspace
+          git -c user.name=Test -c user.email=test@example.invalid commit -qm source
+          git sparse-checkout set --cone packaging
+      - uses: ./.build-entry/setup-bun
+        id: runtime
+      - name: Run compiled executable
+        shell: bash
+        env:
+          EXPECTED: ${{ matrix.version }}
+          INSTALLED: ${{ steps.runtime.outputs.bun-version }}
+        run: |
+          test "$INSTALLED" = "$EXPECTED"
+          cd "$RUNNER_TEMP"
+          echo 'console.log(Bun.version)' > main.ts
+          bun build --compile main.ts --outfile toolchain-smoke
+          test "$(./toolchain-smoke)" = "$EXPECTED"

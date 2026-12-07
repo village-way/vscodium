@@ -346,9 +346,7 @@ jobs:
 
       # zhanlu_change start - target packaging regenerates MXC manifests with Bun
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes'
 
       - name: Restore Agent source from the core artifact
@@ -504,9 +502,7 @@ jobs:
 
       # zhanlu_change start - build arch-matched zl for REH (compile artifact always embeds x64)
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
 
       - name: Write root .env for the Agent resource build
@@ -647,9 +643,7 @@ jobs:
 
       # zhanlu_change start - build arch-matched zl for REH (compile artifact always embeds x64)
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
 
       - name: Write root .env for the Agent resource build

@@ -248,9 +248,9 @@ jobs:
             [[ -f "$asset" && ! -L "$asset" && "$name" =~ ^[A-Za-z0-9._-]+\.(zip|pem)\.enc$ ]]
             node scripts/source-artifact.mjs decrypt "$asset" "$RUNNER_TEMP/office-candidates/${name%.enc}"
           done
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: ./.build-entry/setup-bun
         with:
-          bun-version-file: .build-entry/.bun-version
+          source: companion-source
           no-cache: true
       - name: Sign and validate Office components using the pinned signer
         shell: bash

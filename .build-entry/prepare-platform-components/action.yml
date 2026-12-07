@@ -59,10 +59,10 @@ runs:
       if: steps.recipe.outputs.available == 'true'
       with:
         python-version: '3.11'
-    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+    - uses: ./.build-entry/setup-bun
       if: steps.recipe.outputs.available == 'true'
       with:
-        bun-version-file: ${{ github.action_path }}/../.bun-version
+        source: build-source
         no-cache: true
     - name: Install native archive tools
       if: steps.recipe.outputs.available == 'true' && runner.os == 'Linux'
