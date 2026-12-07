@@ -328,9 +328,7 @@ jobs:
         if: env.SHOULD_BUILD == 'yes'
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
 
       - name: Install libkrb5-dev
@@ -566,9 +564,7 @@ jobs:
 
       # zhanlu_change start - target packaging regenerates MXC manifests with Bun
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes'
       # zhanlu_change end
 
@@ -703,9 +699,7 @@ jobs:
         if: env.SHOULD_BUILD == 'yes'
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.SHOULD_BUILD == 'yes'
 
       - name: Install zip
@@ -840,9 +834,7 @@ jobs:
 
       # zhanlu_change start - build arch-matched zl for REH (compile artifact always embeds x64)
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
 
       # Always restore the compiled Core artifact; native Agent additionally restores its source.
@@ -992,9 +984,7 @@ jobs:
 
       # zhanlu_change start - build arch-matched zl for REH (compile artifact always embeds x64)
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
 
       # Always restore the compiled Core artifact; native Agent additionally restores its source.
@@ -1107,9 +1097,9 @@ jobs:
           app-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           app-owner: ${{ github.repository_owner }}
           app-repositories: ${{ vars.SOURCE_APP_REPOSITORIES }}
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: ./.build-entry/setup-bun
         with:
-          bun-version-file: .build-entry/.bun-version
+          source: build-source
           no-cache: true
       - name: Assemble and verify the Office plugin
         env:

@@ -485,7 +485,7 @@ test('stable Linux keeps native Bridge preparation and Bun in the packaging job'
   assert.match(workflow, /runner: ubuntu-24\.04-arm/);
   assert.match(workflow, /echo "ZHANLU_RESPONSES_BRIDGE_BIN_ROOT=\$GITHUB_WORKSPACE\/zhanlu-responses-bridge" >> "\$GITHUB_ENV"/);
   const desktop = workflow.split(/^  build:$/m)[1].split(/^  [\w-]+:$/m)[0];
-  assert.match(desktop, /uses: oven-sh\/setup-bun@/, 'stable desktop packaging installs Bun');
+  assert.match(desktop, /uses: \.\/\.build-entry\/setup-bun/, 'stable desktop packaging installs Bun');
 });
 
 test('portal builds sign in an isolated job with the configured signer', { skip: !publicEntry }, () => {

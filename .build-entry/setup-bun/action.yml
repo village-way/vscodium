@@ -1,0 +1,26 @@
+name: Set up source Bun
+description: Install the exact Bun release selected by the checked-out workspace
+inputs:
+  source:
+    description: Git checkout containing the build inputs
+    default: .source-repo
+  no-cache:
+    description: Disable the Bun download cache
+    default: 'false'
+outputs:
+  bun-version:
+    description: Installed Bun version
+    value: ${{ steps.install.outputs.bun-version }}
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: node "$GITHUB_ACTION_PATH/version.mjs" "$SOURCE" >> "$GITHUB_OUTPUT"
+    - id: install
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ steps.pin.outputs.bun-version }}
+        no-cache: ${{ inputs.no-cache }}

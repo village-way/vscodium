@@ -234,9 +234,7 @@ jobs:
         if: env.SHOULD_BUILD == 'yes'
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: .build-entry/.bun-version
+        uses: ./.build-entry/setup-bun
         if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
 
       # - name: Install libkrb5-dev
@@ -413,9 +411,8 @@ jobs:
       # zhanlu_change start - keep the modern Bun cache separate from the later baseline runtime
       - name: Setup Bun
         id: setup_bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: ./.build-entry/setup-bun
         with:
-          bun-version-file: .build-entry/.bun-version
           no-cache: ${{ matrix.vscode_arch == 'x64' }}
         if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
       # zhanlu_change end
