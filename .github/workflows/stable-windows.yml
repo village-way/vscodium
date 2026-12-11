@@ -408,21 +408,21 @@ jobs:
           python-version: '3.11'
         if: env.SHOULD_BUILD == 'yes'
 
-      # zhanlu_change start - keep the modern Bun cache separate from the later baseline runtime
-      - name: Setup Bun
-        id: setup_bun
-        uses: ./.build-entry/setup-bun
-        with:
-          no-cache: ${{ matrix.vscode_arch == 'x64' }}
-        if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
-      # zhanlu_change end
-
       - name: Check existing VSCodium tags/releases
         env:
           ENABLE_MSI: ${{ vars.ENABLE_STABLE_MSI }} # zhanlu_change - WiX packages are opt-in
           GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
         run: ./check_tags.sh
         if: env.SHOULD_BUILD == 'yes'
+
+      # zhanlu_change start - keep the Bun cache enabled unless a legacy source may switch runtimes
+      - name: Setup Bun
+        id: setup_bun
+        uses: ./.build-entry/setup-bun
+        with:
+          no-cache: ${{ matrix.vscode_arch == 'x64' && env.SHOULD_BUILD_EXE_SYS_BASELINE != 'no' }}
+        if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
+      # zhanlu_change end
 
       - name: Download private compile intermediate
         shell: bash
@@ -522,7 +522,7 @@ jobs:
         run: ./build/windows/package.sh
         if: env.SHOULD_BUILD == 'yes'
 
-      # zhanlu_change start - avoid Bun's unreliable Windows cross-target extraction for the baseline CLI
+      # zhanlu_change start - older pinned sources can still request a baseline installer
       - name: Setup Windows x64 baseline Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
