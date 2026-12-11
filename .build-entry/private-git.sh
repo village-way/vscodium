@@ -16,12 +16,13 @@ if [[ -z "${PRIVATE_SOURCE_DEPLOY_KEY:-}" || $# -eq 0 ]]; then
   exit 1
 fi
 
-# A successful authenticated SSH probe plus an anonymous API 404 proves this
-# repository exists without exposing it publicly. Any ambiguous response fails closed.
+# A successful authenticated SSH probe plus an anonymous Git HTTP 401 proves this
+# repository exists without exposing it publicly, while avoiding the unauthenticated
+# REST API 60 req/hr per-IP rate limit shared by GitHub-hosted runners.
 private_status="$(curl --silent --show-error --retry 3 --retry-max-time 90 \
   --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
-  "https://api.github.com/repos/${repository}")"
-if [[ "$private_status" != '404' ]]; then
+  "https://github.com/${repository}.git/info/refs?service=git-upload-pack")"
+if [[ "$private_status" != '401' ]]; then
   printf 'Private storage visibility could not be verified. HTTP %s.\n' "$private_status" >&2
   exit 1
 fi
