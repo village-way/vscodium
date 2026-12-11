@@ -94,6 +94,10 @@ test('public repository visibility is refused before loading any private key', t
   assert.match(result.stderr, /visibility/);
   assert.equal((result.stdout + result.stderr).includes(canary), false);
   assert.equal((result.stdout + result.stderr).includes('unexpected-agent-start'), false);
+
+  const transport = fs.readFileSync(path.join(root, '.build-entry/private-git.sh'), 'utf8');
+  assert.doesNotMatch(transport, /api\.github\.com\/repos\//);
+  assert.match(transport, /github\.com\/\$\{repository\}\.git\/info\/refs\?service=git-upload-pack/);
 });
 
 test('custom SSH clients require explicit OpenSSH port semantics', t => {
