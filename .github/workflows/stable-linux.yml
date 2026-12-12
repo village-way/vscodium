@@ -83,6 +83,7 @@ env:
   OS_NAME: linux
   VERSIONS_REPOSITORY: ${{ github.repository_owner }}/versions
   VSCODE_QUALITY: stable
+  ZL_BRAND_PROFILE: ${{ vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
   SOURCE_STORAGE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY || inputs.private_source_repository || '' }}
