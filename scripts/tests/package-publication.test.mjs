@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { batchStatus, findRelease, validateBatch, verifyMetadata, waitForRelease } from '../wait-release-runs.mjs';
+import { batchStatus, findRelease, validateBatch, verifyMetadata, verifyPlatformProfiles, waitForRelease } from '../wait-release-runs.mjs';
 import { releaseKind } from '../release-kind.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -223,4 +223,17 @@ esac
     assert.equal(all.calls.length, 3);
     assert.ok(all.calls.every(call => call.inputs.bundle_codex_runtime === '1'));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('publication and recovery require matching profile receipts on every selected platform', async () => {
+  const fingerprint = 'a'.repeat(64);
+  const raw = JSON.stringify({ source: context.sourceCommit, request: { v: 1, mode: 'approved' }, fingerprint });
+  const api = async () => ({
+    artifacts: ['x64', 'arm64'].map(arch => ({ name: 'profile-' + arch + '-' + fingerprint, size_in_bytes: 100 })),
+  });
+  await verifyPlatformProfiles(context, raw, api);
+  await assert.rejects(verifyPlatformProfiles(context, '', api), /differs/);
+  await assert.rejects(verifyPlatformProfiles(context, raw.replace('approved', 'rename'), api), /Invalid/);
+  await assert.rejects(verifyPlatformProfiles(context, raw, async route =>
+    route.includes('/runs/2/') ? { artifacts: [] } : api()), /incomplete/);
 });

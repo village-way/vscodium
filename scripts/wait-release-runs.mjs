@@ -51,6 +51,31 @@ export async function findRelease(context, api) {
   }
 }
 
+// A retry must use the same profile as the selected platform runs, including when the input is omitted.
+export async function verifyPlatformProfiles(context, raw, api) {
+  const profile = raw ? JSON.parse(raw) : undefined;
+  if (raw && (profile?.request?.mode !== 'approved' || profile.request.v !== 1 ||
+      profile.source !== context.sourceCommit || !/^[a-f0-9]{64}$/.test(profile.fingerprint))) {
+    throw new Error('Invalid publication profile');
+  }
+  const expected = profile ? ['x64', 'arm64'].map(arch => `profile-${arch}-${profile.fingerprint}`) : [];
+  for (const run of context.runs.filter(item => item.workflow.startsWith('stable-'))) {
+    const names = new Set();
+    for (let page = 1; ; page++) {
+      const { artifacts } = await api(`/actions/runs/${run.runId}/artifacts?per_page=100&page=${page}`);
+      for (const artifact of artifacts) {
+        if (!artifact.name.startsWith('profile-')) continue;
+        if (artifact.expired || !artifact.size_in_bytes || !expected.includes(artifact.name)) {
+          throw new Error('Platform profile differs from publication request');
+        }
+        names.add(artifact.name);
+      }
+      if (artifacts.length < 100) break;
+    }
+    if (names.size !== expected.length) throw new Error('Platform profile receipts are incomplete');
+  }
+}
+
 export async function waitForRelease(context, api, { sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, timeout = 340 * 60_000 } = {}) {
   validateBatch(context);
   const deadline = now() + timeout;
@@ -94,6 +119,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     return response.json();
   };
   await waitForRelease(context, api);
+  await verifyPlatformProfiles(context, env.ZL_BRAND_REQUEST, api);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `release-kind=${releaseKind(context.version, context.kind)}\n`);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `All selected platform runs succeeded for ${context.version}.\n\n` + context.runs.map(run => `- [${run.workflow}](https://github.com/${context.repository}/actions/runs/${run.runId})`).join('\n') + '\n');
 }
