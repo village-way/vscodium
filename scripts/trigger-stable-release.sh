@@ -27,6 +27,7 @@ set -e
 TRIGGER_MODE="dispatch"
 GENERATE_ONLY=false
 ZL_BRAND_REQUEST="${ZL_BRAND_REQUEST:-}"
+MANUAL_BRAND_RELEASE_FINGERPRINT=""
 PUBLISH_NPM=false
 FORCE_VERSION=false
 PLATFORM="all"
@@ -358,7 +359,7 @@ pin_workflow_ref() {
         print_error "Request tag lookup failed; refusing to mutate references"
         return 1
     fi
-    if [[ -z "$ZL_BRAND_REQUEST" || "$GENERATE_ONLY" != true ]]; then
+    if [[ -z "$ZL_BRAND_REQUEST" || ( "$GENERATE_ONLY" != true && -z "$MANUAL_BRAND_RELEASE_FINGERPRINT" ) ]]; then
         authorize_component_signing_tag "$tag"
     fi
     WORKFLOW_REF="$tag"
@@ -404,7 +405,7 @@ resolve_delivery_pin() {
         --pattern zhanlu-delivery.json \
         --dir "${metadata_dir}" >/dev/null 2>&1; then
         metadata="${metadata_dir}/zhanlu-delivery.json"
-    elif [[ "${local_metadata_matches}" == true ]] && \
+    elif [[ -z "$MANUAL_BRAND_RELEASE_FINGERPRINT" && "${local_metadata_matches}" == true ]] && \
         [[ "${repository_hint}" == "$(jq -r '.assetsRepository // empty' "${local_metadata}")" ]]; then
         metadata="${local_metadata}"
     fi
@@ -450,6 +451,18 @@ resolve_delivery_pin() {
             ZHANLU_DELIVERY_PROFILE_DIGEST="$(jq -r '.profileDigest' "${metadata}")"
             prepare_release_delivery_profile "${SOURCE_BRANCH}" "${DELIVERY_PROFILE}" "${REPO}"
         fi
+    fi
+    if [[ -n "${metadata}" ]]; then
+        if ! jq -e --arg fingerprint "$MANUAL_BRAND_RELEASE_FINGERPRINT" \
+            '(.brandFingerprint // "") == $fingerprint' "${metadata}" >/dev/null; then
+            print_error "Release brand fingerprint does not match the request"
+            rm -rf "${metadata_dir}"
+            exit 1
+        fi
+    elif [[ -n "$MANUAL_BRAND_RELEASE_FINGERPRINT" ]]; then
+        print_error "A manual brand requires a pre-created draft with pinned brand metadata"
+        rm -rf "${metadata_dir}"
+        exit 1
     fi
     rm -rf "${metadata_dir}"
     export ZHANLU_DELIVERY_PROFILE="${DELIVERY_PROFILE}"
@@ -503,6 +516,14 @@ resolve_release_version() {
 # zhanlu_change start - pre-create the exact draft before concurrent platform uploads
 ensure_release_target() {
     if [[ "${GENERATE_ONLY}" == true ]]; then
+        return
+    fi
+
+    if [[ -n "$MANUAL_BRAND_RELEASE_FINGERPRINT" ]]; then
+        if [[ "$(gh release view "${RELEASE_VERSION}" --repo "${ZHANLU_DELIVERY_ASSETS_REPOSITORY}" --json isDraft --jq .isDraft)" != true ]]; then
+            print_error "A manual brand requires an existing draft Release"
+            exit 1
+        fi
         return
     fi
 
@@ -589,14 +610,6 @@ trigger_workflow() {
     fi
 
     if [[ -n "$ZL_BRAND_REQUEST" ]]; then
-        if ! jq -e --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg trial "$GENERATE_ONLY" '
-            .source == $source and (.source | test("^[a-f0-9]{40}$")) and
-            (.fingerprint | test("^[a-f0-9]{64}$")) and .request.v == 1 and
-            (.request.mode == "approved" or ($trial == "true" and (.request.mode == "display" or .request.mode == "rename")))
-        ' <<<"$ZL_BRAND_REQUEST" >/dev/null; then
-            print_error "Invalid build profile or unsupported delivery mode"
-            return 1
-        fi
         wf_fields+=(-f "brand_request=$ZL_BRAND_REQUEST")
     fi
     wf_fields+=(-f "source_branch=${SOURCE_BRANCH}")
@@ -790,9 +803,37 @@ main() {
         esac
     fi
     # zhanlu_change end
-    pin_workflow_ref # zhanlu_change - never fan out a mutable ref or a bare commit SHA
+    if [[ -n "$ZL_BRAND_REQUEST" ]]; then
+        local brand_mode
+        if ! brand_mode="$(jq -er '
+            select(.request.v == 1 and (.source | test("^[0-9a-f]{40}$")) and (.fingerprint | test("^[0-9a-f]{64}$")))
+            | .request.mode | select(. == "approved" or . == "display" or . == "rename")
+        ' <<<"$ZL_BRAND_REQUEST")"; then
+            print_error "Invalid build brand request"
+            exit 1
+        fi
+        if [[ "$brand_mode" != approved && "$GENERATE_ONLY" != true ]]; then
+            if [[ "$RELEASE_KIND" != development || "${RELEASE_DRAFT:-true}" != true || "$DELIVERY_PROFILE" != default ||
+                "$PUBLISH_NPM" == true || -n "${OFFICE_COMPONENT_VERSION}${COMPUTER_USE_COMMIT}" ]]; then
+                print_error "A manual brand requires a standard development draft without components or npm publication"
+                exit 1
+            fi
+            MANUAL_BRAND_RELEASE_FINGERPRINT="$(jq -er '.fingerprint | select(test("^[0-9a-f]{64}$"))' <<<"$ZL_BRAND_REQUEST")"
+        fi
+    fi
     resolve_delivery_pin # zhanlu_change - pin profile source before creating/fanning out release jobs
-    ensure_release_target # zhanlu_change - pre-create the exact release before dispatch
+    if [[ -n "$ZL_BRAND_REQUEST" ]] &&
+        [[ "$(jq -r '.source' <<<"$ZL_BRAND_REQUEST")" != "$ZHANLU_DELIVERY_SOURCE_COMMIT" ]]; then
+        print_error "Build brand source does not match the pinned delivery source"
+        exit 1
+    fi
+    if [[ -n "$MANUAL_BRAND_RELEASE_FINGERPRINT" ]]; then
+        ensure_release_target # Check the remote draft before creating a workflow tag.
+    fi
+    pin_workflow_ref # zhanlu_change - never fan out a mutable ref or a bare commit SHA
+    if [[ -z "$MANUAL_BRAND_RELEASE_FINGERPRINT" ]]; then
+        ensure_release_target # zhanlu_change - pre-create the exact release before dispatch
+    fi
 
     echo ""
     print_info "触发模式: $TRIGGER_MODE"

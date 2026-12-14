@@ -84,6 +84,7 @@ env:
   ZL_PORTAL_REQUEST: ${{ inputs.portal_request_id || '' }}
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || '' }}
   ZL_BRAND_TRIAL: ${{ inputs.brand_request != '' && inputs.generate_assets && 'true' || 'false' }}
+  ZL_MANUAL_BRAND_DRAFT: ${{ inputs.brand_request != '' && !inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode != 'approved' && 'true' || 'false' }}
   ZL_BRAND_PROFILE: ${{ inputs.portal_request_id == '' && inputs.brand_request == '' && vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
@@ -386,7 +387,7 @@ jobs:
         if: env.SHOULD_BUILD == 'yes'
 
       - name: Check if signing is configured
-        if: env.ZL_BRAND_TRIAL != 'true'
+        if: env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true'
         id: check-signing
         shell: bash
         run: |
@@ -524,7 +525,7 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           npm_config_arch: ${{ matrix.vscode_arch }}
           npm_config_target_arch: ${{ matrix.vscode_arch }}
         run: ./build/windows/package.sh
@@ -602,7 +603,7 @@ jobs:
       - name: Release
         env:
           GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
-        run: ./release.sh
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
         if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
@@ -629,7 +630,7 @@ jobs:
 
   platform_components:
     needs: check
-    if: (inputs.brand_request == '' || !inputs.generate_assets) && (inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets)
+    if: (inputs.brand_request == '' || (!inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode == 'approved')) && (inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets)
     permissions:
       contents: write
     uses: ./.github/workflows/build-platform-components.yml

@@ -217,6 +217,17 @@ case "${RELEASE_DRAFT}" in
 esac
 # zhanlu_change end
 
+# zhanlu_change start - manual brands can only write to their own matching draft
+ZL_RELEASE_BRAND_FINGERPRINT="${ZL_RELEASE_BRAND_FINGERPRINT:-}"
+if [[ -n "$ZL_RELEASE_BRAND_FINGERPRINT" ]]; then
+    if [[ ! "$ZL_RELEASE_BRAND_FINGERPRINT" =~ ^[0-9a-f]{64}$ || "$DRAFT_FLAG" != "--draft" ||
+        "$ZHANLU_DELIVERY_PROFILE" != default || -n "${SYNC_GITLAB}${ZL_OFFICE_COMPONENT_VERSION:-}" ]]; then
+        echo 'A manual brand requires a standard draft Release without component publication' >&2
+        exit 1
+    fi
+fi
+# zhanlu_change end
+
 # 检查 release 是否已存在
 if gh release view "${VERSION}" --repo "${ASSETS_REPOSITORY}" &>/dev/null; then
     echo "Release ${VERSION} 已存在，将更新 release notes"
@@ -227,20 +238,20 @@ else
 fi
 
 # zhanlu_change start - pinned builds may recover drafts but never rewrite published or unrelated releases
-if [[ "$UPDATE_EXISTING" == true && ( -n "${RELEASE_WORKFLOW_COMMIT:-}" || -n "${ZL_OFFICE_COMPONENT_VERSION:-}" ) ]]; then
+if [[ "$UPDATE_EXISTING" == true && ( -n "${RELEASE_WORKFLOW_COMMIT:-}" || -n "${ZL_OFFICE_COMPONENT_VERSION:-}" || -n "$ZL_RELEASE_BRAND_FINGERPRINT" ) ]]; then
     [[ "$(gh release view "$VERSION" --repo "$ASSETS_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] || { echo 'Published releases cannot be rebuilt; choose a new version' >&2; exit 1; }
     existing_assets="$(gh release view "$VERSION" --repo "$ASSETS_REPOSITORY" --json assets --jq '.assets | map(.name)')"
     if jq -e 'index("zhanlu-delivery.json") != null' <<<"$existing_assets" >/dev/null; then
         metadata_dir="$(mktemp -d)"
         if ! gh release download "$VERSION" --repo "$ASSETS_REPOSITORY" --pattern zhanlu-delivery.json --dir "$metadata_dir" >/dev/null 2>&1 || \
-            ! jq -e --arg version "$VERSION" --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg profile "$ZHANLU_DELIVERY_PROFILE" --arg digest "$ZHANLU_DELIVERY_PROFILE_DIGEST" --arg repository "$ASSETS_REPOSITORY" --arg officeVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
-                '.releaseVersion == $version and .sourceCommit == $source and .deliveryProfile == $profile and .profileDigest == $digest and .assetsRepository == $repository and (.officeComponentVersion // "") == $officeVersion' "$metadata_dir/zhanlu-delivery.json" >/dev/null; then
+            ! jq -e --arg version "$VERSION" --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg profile "$ZHANLU_DELIVERY_PROFILE" --arg digest "$ZHANLU_DELIVERY_PROFILE_DIGEST" --arg repository "$ASSETS_REPOSITORY" --arg officeVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" --arg brandFingerprint "$ZL_RELEASE_BRAND_FINGERPRINT" \
+                '.releaseVersion == $version and .sourceCommit == $source and .deliveryProfile == $profile and .profileDigest == $digest and .assetsRepository == $repository and (.officeComponentVersion // "") == $officeVersion and (.brandFingerprint // "") == $brandFingerprint' "$metadata_dir/zhanlu-delivery.json" >/dev/null; then
             rm -rf "$metadata_dir"
-            echo 'Existing draft belongs to another source, profile or Office version, or its metadata could not be verified' >&2
+            echo 'Existing draft belongs to another source, delivery profile, brand or Office version, or its metadata could not be verified' >&2
             exit 1
         fi
         rm -rf "$metadata_dir"
-    elif [[ "$(jq length <<<"$existing_assets")" != 0 ]]; then
+    elif [[ -n "$ZL_RELEASE_BRAND_FINGERPRINT" || "$(jq length <<<"$existing_assets")" != 0 ]]; then
         echo 'Existing draft assets have no verifiable source metadata' >&2
         exit 1
     fi

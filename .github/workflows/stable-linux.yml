@@ -89,6 +89,7 @@ env:
   ZL_PORTAL_REQUEST: ${{ inputs.portal_request_id || '' }}
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || '' }}
   ZL_BRAND_TRIAL: ${{ inputs.brand_request != '' && inputs.generate_assets && 'true' || 'false' }}
+  ZL_MANUAL_BRAND_DRAFT: ${{ inputs.brand_request != '' && !inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode != 'approved' && 'true' || 'false' }}
   ZL_BRAND_PROFILE: ${{ inputs.portal_request_id == '' && inputs.brand_request == '' && vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
@@ -617,7 +618,7 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           npm_config_arch: ${{ matrix.npm_arch }}
         run: ./build/linux/package_bin.sh
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes'
@@ -643,7 +644,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
         if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
@@ -732,7 +733,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
         if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       - name: Encrypt delivery artifact
@@ -887,7 +888,7 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           npm_config_arch: ${{ matrix.npm_arch }}
         run: ./build/linux/package_reh.sh
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
@@ -896,7 +897,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
         if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no')
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
@@ -1046,7 +1047,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
         if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no')
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
@@ -1073,7 +1074,7 @@ jobs:
 
   platform_components:
     needs: check
-    if: (inputs.brand_request == '' || !inputs.generate_assets) && (inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets)
+    if: (inputs.brand_request == '' || (!inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode == 'approved')) && (inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets)
     permissions:
       contents: write
     uses: ./.github/workflows/build-platform-components.yml

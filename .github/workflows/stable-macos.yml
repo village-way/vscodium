@@ -82,6 +82,7 @@ env:
   ZL_PORTAL_REQUEST: ${{ inputs.portal_request_id || '' }}
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || '' }}
   ZL_BRAND_TRIAL: ${{ inputs.brand_request != '' && inputs.generate_assets && 'true' || 'false' }}
+  ZL_MANUAL_BRAND_DRAFT: ${{ inputs.brand_request != '' && !inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode != 'approved' && 'true' || 'false' }}
   ZL_BRAND_PROFILE: ${{ inputs.portal_request_id == '' && inputs.brand_request == '' && vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
@@ -207,7 +208,7 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           # zhanlu_change start - allow CI secrets to configure Zhanlu product endpoints
           ZHANLU_UPDATE_URL_LINGJI: ${{ secrets.ZHANLU_UPDATE_URL_LINGJI || secrets.ZHANLU_UPDATE_URL }}
           ZHANLU_UPDATE_URL_ECLOUD: ${{ secrets.ZHANLU_UPDATE_URL_ECLOUD || secrets.ZHANLU_UPDATE_URL }}
@@ -224,11 +225,11 @@ jobs:
 
       - name: Prepare assets
         env:
-          CERTIFICATE_OSX_APP_PASSWORD: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_APP_PASSWORD || '' }}
-          CERTIFICATE_OSX_ID: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_ID || '' }}
-          CERTIFICATE_OSX_P12_DATA: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_P12_DATA || '' }}
-          CERTIFICATE_OSX_P12_PASSWORD: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_P12_PASSWORD || '' }}
-          CERTIFICATE_OSX_TEAM_ID: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_TEAM_ID || '' }}
+          CERTIFICATE_OSX_APP_PASSWORD: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.CERTIFICATE_OSX_APP_PASSWORD || '' }}
+          CERTIFICATE_OSX_ID: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.CERTIFICATE_OSX_ID || '' }}
+          CERTIFICATE_OSX_P12_DATA: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.CERTIFICATE_OSX_P12_DATA || '' }}
+          CERTIFICATE_OSX_P12_PASSWORD: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.CERTIFICATE_OSX_P12_PASSWORD || '' }}
+          CERTIFICATE_OSX_TEAM_ID: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.CERTIFICATE_OSX_TEAM_ID || '' }}
         run: ./prepare_assets.sh
         if: env.SHOULD_BUILD == 'yes' && (env.SHOULD_DEPLOY == 'yes' || github.event.inputs.generate_assets == 'true')
 
@@ -244,7 +245,7 @@ jobs:
       - name: Release
         env:
           GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
-        run: ./release.sh
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
         if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
@@ -276,7 +277,7 @@ jobs:
 
 
   platform_components:
-    if: (inputs.brand_request == '' || !inputs.generate_assets) && (inputs.office_component_version != '' || ((inputs.source_commit || github.event.client_payload.source_commit) != '' && (inputs.release_version || github.event.client_payload.release_version) != ''))
+    if: (inputs.brand_request == '' || (!inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode == 'approved')) && (inputs.office_component_version != '' || ((inputs.source_commit || github.event.client_payload.source_commit) != '' && (inputs.release_version || github.event.client_payload.release_version) != ''))
     permissions:
       contents: write
     uses: ./.github/workflows/build-platform-components.yml
