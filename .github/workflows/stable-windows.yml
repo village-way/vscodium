@@ -270,11 +270,12 @@ jobs:
         if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
 
       - name: Restore signed platform inputs
-        if: needs.platform_components.outputs.builtin_inputs == 'true' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
+        if: (needs.platform_components.outputs.builtin_inputs == 'true' || env.ZL_MANUAL_BRAND_DRAFT == 'true') && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
           target: win32-x64
           generate-assets: ${{ inputs.generate_assets && 'true' || 'false' }}
+          reuse-approved: ${{ env.ZL_MANUAL_BRAND_DRAFT }}
           token: ${{ !inputs.generate_assets && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
       - name: Build native Agent resources
@@ -465,11 +466,12 @@ jobs:
 
       # zhanlu_change start - the restored compile artifact already holds the arch-independent bundles
       - name: Restore signed platform inputs
-        if: needs.compile.outputs.builtin_inputs == 'true' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
+        if: (needs.compile.outputs.builtin_inputs == 'true' || env.ZL_MANUAL_BRAND_DRAFT == 'true') && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
           target: win32-${{ matrix.vscode_arch }}
           generate-assets: ${{ inputs.generate_assets && 'true' || 'false' }}
+          reuse-approved: ${{ env.ZL_MANUAL_BRAND_DRAFT }}
           token: ${{ !inputs.generate_assets && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
       - name: Refresh Agent resources for the target architecture

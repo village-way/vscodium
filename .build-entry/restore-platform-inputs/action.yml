@@ -7,6 +7,9 @@ inputs:
   generate-assets:
     description: Restore workflow artifacts instead of draft Release assets
     required: true
+  reuse-approved:
+    description: Restore previously approved Office inputs for a manual brand draft
+    default: 'false'
   token:
     description: Credential with access to the draft Release
     required: false
@@ -14,18 +17,23 @@ runs:
   using: composite
   steps:
     - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-      if: inputs.generate-assets == 'true'
+      if: inputs.generate-assets == 'true' && inputs.reuse-approved != 'true'
       with:
         name: platform-components-${{ inputs.target }}
         path: ${{ runner.temp }}/platform-components/${{ inputs.target }}
     - shell: bash
       env:
+        REUSE_APPROVED: ${{ inputs.reuse-approved }}
         GENERATE_ASSETS: ${{ inputs.generate-assets }}
         PLATFORM_COMPONENT_TARGET: ${{ inputs.target }}
         GH_TOKEN: ${{ inputs.token }}
       run: |
         component_inputs="$RUNNER_TEMP/platform-components/$PLATFORM_COMPONENT_TARGET"
-        if [[ "$GENERATE_ASSETS" != true ]]; then
+        if [[ "$REUSE_APPROVED" == true ]]; then
+          version="$(python3 -B .build-entry/restore-platform-inputs/reuse-approved.py \
+            "$PLATFORM_COMPONENT_TARGET" "$RELEASE_VERSION" "$component_inputs")"
+          printf 'ZL_OFFICE_COMPONENT_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+        elif [[ "$GENERATE_ASSETS" != true ]]; then
           python3 -B scripts/office/build-release-components.py download-builtins \
             "$PLATFORM_COMPONENT_TARGET" "$RELEASE_VERSION" "$component_inputs"
         fi
