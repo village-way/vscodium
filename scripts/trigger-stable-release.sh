@@ -813,9 +813,9 @@ main() {
             exit 1
         fi
         if [[ "$brand_mode" != approved && "$GENERATE_ONLY" != true ]]; then
-            if [[ "$RELEASE_KIND" != development || "${RELEASE_DRAFT:-true}" != true || "$DELIVERY_PROFILE" != default ||
+            if [[ "${RELEASE_DRAFT:-true}" != true || "$DELIVERY_PROFILE" != default ||
                 "$PUBLISH_NPM" == true || -n "${OFFICE_COMPONENT_VERSION}${COMPUTER_USE_COMMIT}" ]]; then
-                print_error "A manual brand requires a standard development draft without components or npm publication"
+                print_error "A manual brand requires a standard draft without components or npm publication"
                 exit 1
             fi
             MANUAL_BRAND_RELEASE_FINGERPRINT="$(jq -er '.fingerprint | select(test("^[0-9a-f]{64}$"))' <<<"$ZL_BRAND_REQUEST")"
