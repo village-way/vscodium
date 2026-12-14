@@ -904,7 +904,7 @@ jobs:
     needs:
       - check
       - compile
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.runner }} # zhanlu_change - compile musl dependencies on their native architecture
     strategy:
       fail-fast: false
       matrix:
@@ -912,9 +912,11 @@ jobs:
         - slug: X64
           vscode_arch: x64
           npm_arch: x64
+          runner: ubuntu-22.04 # zhanlu_change
         - slug: ARM64
           vscode_arch: arm64
           npm_arch: arm64
+          runner: ubuntu-22.04-arm # zhanlu_change
     env:
       BUILD_SOURCEVERSION: ${{ needs.compile.outputs.BUILD_SOURCEVERSION }}
       DISABLED: ${{ vars[format('DISABLE_STABLE_ALPINE_REH_{0}', matrix.slug)] }}
@@ -1019,10 +1021,21 @@ jobs:
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
       # zhanlu_change end
 
+      # zhanlu_change start - the upstream index labels its Alpine arm64 image as linux/amd64
+      - name: Restore the native Alpine build image
+        if: runner.arch == 'ARM64' && env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
+        run: |
+          repository='vscodium/vscodium-linux-build-agent'
+          image="$repository@sha256:3c04ce035beed13cff539e7ed187173a0145e7af343990b1b2cecdd674be84bf"
+          docker pull --platform linux/arm64 "$image"
+          docker tag "$image" "$repository:alpine-arm64"
+      # zhanlu_change end
+
       - name: Build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           npm_config_arch: ${{ matrix.npm_arch }}
+          DISABLE_QEMU: ${{ runner.arch == 'ARM64' }} # zhanlu_change - the musl container runs natively
         run: ./build/alpine/package_reh.sh
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
 
