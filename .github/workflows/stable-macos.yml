@@ -3,6 +3,9 @@ name: stable-macos
 on:
   workflow_dispatch:
     inputs:
+      brand_request:
+        type: string
+        description: Optional public build profile pinned to the selected source
       portal_request_id:
         type: string
         description: Build Portal request id (optional)
@@ -76,7 +79,10 @@ env:
   ORG_NAME: Ecloud # zhanlu_change - app ids must not depend on GitHub owner
   OS_NAME: osx
   VSCODE_QUALITY: stable
-  ZL_BRAND_PROFILE: ${{ vars.ZL_STABLE_BRAND_PROFILE || '' }}
+  ZL_PORTAL_REQUEST: ${{ inputs.portal_request_id || '' }}
+  ZL_BRAND_REQUEST: ${{ inputs.brand_request || '' }}
+  ZL_BRAND_TRIAL: ${{ inputs.brand_request != '' && inputs.generate_assets && 'true' || 'false' }}
+  ZL_BRAND_PROFILE: ${{ inputs.portal_request_id == '' && inputs.brand_request == '' && vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
   ZHANLU_CODE_SOURCE_BRANCH: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.source_ref || github.event.inputs.source_branch) || github.event.client_payload.source_ref || github.event.client_payload.source_branch || 'develop' }} # zhanlu_change
@@ -195,13 +201,13 @@ jobs:
 
       - name: Check existing VSCodium tags/releases
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
         run: . check_tags.sh
-        if: env.SHOULD_DEPLOY == 'yes'
+        if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_DEPLOY == 'yes'
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           # zhanlu_change start - allow CI secrets to configure Zhanlu product endpoints
           ZHANLU_UPDATE_URL_LINGJI: ${{ secrets.ZHANLU_UPDATE_URL_LINGJI || secrets.ZHANLU_UPDATE_URL }}
           ZHANLU_UPDATE_URL_ECLOUD: ${{ secrets.ZHANLU_UPDATE_URL_ECLOUD || secrets.ZHANLU_UPDATE_URL }}
@@ -218,19 +224,28 @@ jobs:
 
       - name: Prepare assets
         env:
-          CERTIFICATE_OSX_APP_PASSWORD: ${{ secrets.CERTIFICATE_OSX_APP_PASSWORD }}
-          CERTIFICATE_OSX_ID: ${{ secrets.CERTIFICATE_OSX_ID }}
-          CERTIFICATE_OSX_P12_DATA: ${{ secrets.CERTIFICATE_OSX_P12_DATA }}
-          CERTIFICATE_OSX_P12_PASSWORD: ${{ secrets.CERTIFICATE_OSX_P12_PASSWORD }}
-          CERTIFICATE_OSX_TEAM_ID: ${{ secrets.CERTIFICATE_OSX_TEAM_ID }}
+          CERTIFICATE_OSX_APP_PASSWORD: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_APP_PASSWORD || '' }}
+          CERTIFICATE_OSX_ID: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_ID || '' }}
+          CERTIFICATE_OSX_P12_DATA: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_P12_DATA || '' }}
+          CERTIFICATE_OSX_P12_PASSWORD: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_P12_PASSWORD || '' }}
+          CERTIFICATE_OSX_TEAM_ID: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.CERTIFICATE_OSX_TEAM_ID || '' }}
         run: ./prepare_assets.sh
         if: env.SHOULD_BUILD == 'yes' && (env.SHOULD_DEPLOY == 'yes' || github.event.inputs.generate_assets == 'true')
 
+      - name: Upload verified profile receipt
+        if: inputs.brand_request != '' && env.SHOULD_BUILD == 'yes' && env.DISABLED != 'yes'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: profile-${{ matrix.vscode_arch }}-${{ fromJSON(inputs.brand_request).fingerprint }}
+          path: ${{ runner.temp }}/profile-receipt.json
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
         run: ./release.sh
-        if: env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
+        if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
       - name: Encrypt delivery artifact
@@ -261,7 +276,7 @@ jobs:
 
 
   platform_components:
-    if: inputs.office_component_version != '' || ((inputs.source_commit || github.event.client_payload.source_commit) != '' && (inputs.release_version || github.event.client_payload.release_version) != '')
+    if: (inputs.brand_request == '' || !inputs.generate_assets) && (inputs.office_component_version != '' || ((inputs.source_commit || github.event.client_payload.source_commit) != '' && (inputs.release_version || github.event.client_payload.release_version) != ''))
     permissions:
       contents: write
     uses: ./.github/workflows/build-platform-components.yml

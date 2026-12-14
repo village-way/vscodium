@@ -26,6 +26,7 @@ set -e
 # 默认值
 TRIGGER_MODE="dispatch"
 GENERATE_ONLY=false
+ZL_BRAND_REQUEST="${ZL_BRAND_REQUEST:-}"
 PUBLISH_NPM=false
 FORCE_VERSION=false
 PLATFORM="all"
@@ -357,7 +358,9 @@ pin_workflow_ref() {
         print_error "Request tag lookup failed; refusing to mutate references"
         return 1
     fi
-    authorize_component_signing_tag "$tag"
+    if [[ -z "$ZL_BRAND_REQUEST" || "$GENERATE_ONLY" != true ]]; then
+        authorize_component_signing_tag "$tag"
+    fi
     WORKFLOW_REF="$tag"
 }
 # zhanlu_change end
@@ -585,6 +588,17 @@ trigger_workflow() {
         print_info "强制更新版本: 是"
     fi
 
+    if [[ -n "$ZL_BRAND_REQUEST" ]]; then
+        if ! jq -e --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg trial "$GENERATE_ONLY" '
+            .source == $source and (.source | test("^[a-f0-9]{40}$")) and
+            (.fingerprint | test("^[a-f0-9]{64}$")) and .request.v == 1 and
+            (.request.mode == "approved" or ($trial == "true" and (.request.mode == "display" or .request.mode == "rename")))
+        ' <<<"$ZL_BRAND_REQUEST" >/dev/null; then
+            print_error "Invalid build profile or unsupported delivery mode"
+            return 1
+        fi
+        wf_fields+=(-f "brand_request=$ZL_BRAND_REQUEST")
+    fi
     wf_fields+=(-f "source_branch=${SOURCE_BRANCH}")
     wf_fields+=(-f "source_ref=${SOURCE_BRANCH}")
     wf_fields+=(-f "source_commit=${ZHANLU_DELIVERY_SOURCE_COMMIT}")
