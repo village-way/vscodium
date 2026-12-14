@@ -138,8 +138,14 @@ test('release entry dispatches the selected batch and SDK with the same source a
 case "$*" in
   'auth status') exit 0 ;;
   'repo view --json nameWithOwner -q .nameWithOwner') echo example/build ;;
-  release\\ download*) exit 1 ;;
-  release\\ view*) echo true ;;
+  release\\ download*)
+    [[ -n "$MOCK_DELIVERY_METADATA" ]] || exit 1
+    if [[ "\${!#}" == '-' ]]; then
+      printf '%s\\n' "$MOCK_DELIVERY_METADATA"
+    else
+      printf '%s\\n' "$MOCK_DELIVERY_METADATA" > "\${!#}/zhanlu-delivery.json"
+    fi ;;
+  release\\ view*) echo "\${MOCK_DRAFT:-true}" ;;
   api\\ repos/example/build/commits/*) printf '%s\\n' "$MOCK_WORKFLOW_SHA" ;;
   api\\ repos/example/build/git/ref/tags/*) echo '{"message":"Not Found","status":"404"}'; exit 1 ;;
   api\\ --method\\ POST\\ repos/example/build/git/refs*) printf '%s\\n' "$*" >> "$MOCK_TAG_LOG"; echo '{}' ;;
@@ -197,6 +203,33 @@ esac
     assert.equal(single.calls.length, 1);
     const development = run(['--workflow', '--platform', 'linux', '--release-version', '1.7.17192']);
     assert.equal(development.calls.length, 1);
+    const brand = { source: 'a'.repeat(40), request: { v: 1, mode: 'rename', name: 'Studio' }, fingerprint: 'e'.repeat(64) };
+    const deliveryMetadata = { ...metadata, releaseVersion: '1.7.17192', sourceRef: 'develop', profileDigest: 'd'.repeat(64), brandFingerprint: brand.fingerprint };
+    const brandEnv = { ZL_BRAND_REQUEST: JSON.stringify(brand), MOCK_DELIVERY_METADATA: JSON.stringify(deliveryMetadata), RELEASE_WORKFLOW_COMMIT: 'b'.repeat(40) };
+    const brandArgs = ['--workflow', '--platform', 'linux', '--release-version', deliveryMetadata.releaseVersion];
+    const brandDraft = run(brandArgs, true, brandEnv);
+    assert.deepEqual(JSON.parse(brandDraft.calls[0].inputs.brand_request), brand);
+    for (const rejection of [
+      { MOCK_DELIVERY_METADATA: '' },
+      { MOCK_DELIVERY_METADATA: JSON.stringify({ ...deliveryMetadata, brandFingerprint: 'f'.repeat(64) }) },
+      { MOCK_DELIVERY_METADATA: JSON.stringify({ ...deliveryMetadata, brandFingerprint: undefined }) },
+      { MOCK_DRAFT: 'false' },
+      { RELEASE_DRAFT: 'false' },
+      { ZL_BRAND_REQUEST: '' },
+    ]) {
+      assert.deepEqual(run(brandArgs, false, { ...brandEnv, ...rejection }).calls, []);
+      assert.equal(fs.readFileSync(path.join(root, 'tags.log'), 'utf8'), '');
+    }
+    assert.deepEqual(run([...brandArgs, '--office-component-version', '1.0.1'], false, brandEnv).calls, []);
+    const checkDraft = (overrides) => spawnSync('bash', [new URL('../../.build-entry/verify-brand-draft.sh', import.meta.url).pathname], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, ...brandEnv, ...overrides, ZL_MANUAL_BRAND_DRAFT: 'true',
+        PATH: [path.join(root, 'bin'), process.env.PATH].join(path.delimiter), RELEASE_VERSION: deliveryMetadata.releaseVersion, ASSETS_REPOSITORY: metadata.assetsRepository },
+    });
+    assert.equal(checkDraft({}).status, 0);
+    assert.notEqual(checkDraft({ MOCK_DRAFT: 'false' }).status, 0);
+    assert.notEqual(checkDraft({ MOCK_DELIVERY_METADATA: JSON.stringify(metadata) }).status, 0);
+
     const conflict = run(['--workflow', '--platform', 'all', '--release-kind', 'development'], false);
     assert.equal(conflict.calls.length, 0);
     const invalidJoint = run(['--workflow', '--platform', 'linux', '--publish-npm'], false);
