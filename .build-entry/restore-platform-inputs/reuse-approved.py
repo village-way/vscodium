@@ -54,7 +54,8 @@ def restore(target: str, version: str, destination: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="office-inputs-", dir=destination.parent) as temporary:
         staged = Path(temporary) / target
         staged.mkdir()
-        for component, (asset_id, expected_digest) in zip(("office-runtime", "office-ocr"), ASSETS[target], strict=True):
+        runtime, ocr = ASSETS[target]
+        for component, (asset_id, expected_digest) in (("office-runtime", runtime), ("office-ocr", ocr)):
             asset = staged / f"{component}-{COMPONENT_VERSION}-{target}.zip"
             with asset.open("wb") as output:
                 subprocess.run(
@@ -62,9 +63,12 @@ def restore(target: str, version: str, destination: Path) -> None:
                     stdout=output,
                     check=True,
                 )
+            digest = hashlib.sha256()
             with asset.open("rb") as content:
-                if hashlib.file_digest(content, "sha256").hexdigest() != expected_digest:
-                    raise ValueError(f"Approved Office asset digest does not match: {asset.name}")
+                for chunk in iter(lambda: content.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected_digest:
+                raise ValueError(f"Approved Office asset digest does not match: {asset.name}")
         staged.rename(destination)
 
 
