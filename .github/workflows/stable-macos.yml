@@ -234,6 +234,33 @@ jobs:
         run: ./prepare_assets.sh
         if: env.SHOULD_BUILD == 'yes' && (env.SHOULD_DEPLOY == 'yes' || github.event.inputs.generate_assets == 'true')
 
+      - name: Verify approved signed DMG draft
+        id: signed-dmg-draft
+        if: >-
+          github.event_name == 'workflow_dispatch' && github.repository == 'village-way/vscodium' &&
+          env.ASSETS_REPOSITORY == github.repository && env.ZL_MANUAL_BRAND_DRAFT == 'true' &&
+          env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes' && inputs.portal_request_id != '' &&
+          inputs.release_version == '1.7.708377' && inputs.source_commit == '2ac3679aaf781abe6057baa3f3482ba8b19c45d2' &&
+          fromJSON(inputs.brand_request || '{}').fingerprint == '9a091f337fefc7b79a12cdd97f41fdf7564d286cedaadc173457c8e7bda1ca7a'
+        env:
+          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+        run: |
+          bash .build-entry/verify-brand-draft.sh
+          jq -e --arg source "$SOURCE_COMMIT" --arg target "darwin-$VSCODE_ARCH" \
+            --arg fingerprint "$(jq -er .fingerprint <<<"$ZL_BRAND_REQUEST")" \
+            '.source == $source and .fingerprint == $fingerprint and .target == $target' "$RUNNER_TEMP/profile-receipt.json"
+          echo 'approved=true' >> "$GITHUB_OUTPUT"
+
+      - name: Sign and notarize the approved draft DMG
+        if: steps.signed-dmg-draft.outputs.approved == 'true'
+        env:
+          CERTIFICATE_OSX_APP_PASSWORD: ${{ secrets.CERTIFICATE_OSX_APP_PASSWORD }}
+          CERTIFICATE_OSX_ID: ${{ secrets.CERTIFICATE_OSX_ID }}
+          CERTIFICATE_OSX_P12_DATA: ${{ secrets.CERTIFICATE_OSX_P12_DATA }}
+          CERTIFICATE_OSX_P12_PASSWORD: ${{ secrets.CERTIFICATE_OSX_P12_PASSWORD }}
+          CERTIFICATE_OSX_TEAM_ID: ${{ secrets.CERTIFICATE_OSX_TEAM_ID }}
+        run: bash .build-entry/sign-approved-draft-dmg.sh
+
       - name: Upload verified profile receipt
         if: inputs.brand_request != '' && env.SHOULD_BUILD == 'yes' && env.DISABLED != 'yes'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
