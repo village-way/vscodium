@@ -335,6 +335,8 @@ jobs:
     needs:
       - check
       - compile
+    # zhanlu_change - a skipped optional signing job must not suppress packaging
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.compile.result == 'success' }}
     strategy:
       fail-fast: false
       # zhanlu_change start - the ARM64 job runs on windows-11-arm so the native Agent CLI for
