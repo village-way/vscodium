@@ -240,7 +240,7 @@ jobs:
           github.event_name == 'workflow_dispatch' && github.repository == 'village-way/vscodium' &&
           env.ASSETS_REPOSITORY == github.repository && env.ZL_MANUAL_BRAND_DRAFT == 'true' &&
           env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes' && inputs.portal_request_id != '' &&
-          inputs.release_version == '1.7.708378' && inputs.source_commit == '7bf874abee8d23ab98d492b00e50b75ab1d61aa4' &&
+          inputs.release_version == '1.7.708380' && inputs.source_commit == '14e3a506b4df10a0847400c81e3293628ed48b38' &&
           fromJSON(inputs.brand_request || '{}').fingerprint == '9a091f337fefc7b79a12cdd97f41fdf7564d286cedaadc173457c8e7bda1ca7a'
         env:
           GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
