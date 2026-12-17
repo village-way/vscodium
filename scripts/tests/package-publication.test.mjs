@@ -5,6 +5,7 @@ import { releaseKind } from '../release-kind.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const context = { repository: 'example/build', sourceCommit: 'a'.repeat(40), workflowCommit: 'b'.repeat(40), version: '1.6.4', kind: 'formal', requestId: 'request-1', metadataAsset: 'delivery.json', runs: ['macos', 'linux', 'windows'].map((platform, index) => ({ workflow: `stable-${platform}.yml`, runId: index + 1 })) };
@@ -124,6 +125,18 @@ test('a stalled platform times out without reading or publishing the release', a
   await assert.rejects(waitForRelease(context, async route => detail(context.runs.find(run => route.endsWith(`/${run.runId}`)), 'in_progress'), { now: () => 0, timeout: 0 }), /Timed out/);
 });
 
+test('release metadata records the desktop brand only when requested', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-metadata-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ['', '示例 IDE']) {
+    const result = spawnSync('bash', ['-c', 'source "$1"; write_release_delivery_metadata delivery.json', 'test', fileURLToPath(new URL('../resolve-release-delivery-profile.sh', import.meta.url))], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, ASSETS_REPOSITORY: 'example/build', ZHANLU_DELIVERY_EXPECTED_ASSETS: '{}', ZL_BRAND_REQUEST: name },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'delivery.json'), 'utf8')).brandName, name || undefined);
+  }
+});
+
 test('release entry dispatches the selected batch and SDK with the same source and explicit channel', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'package-dispatch-'));
   try {
@@ -172,6 +185,12 @@ esac
     assert.equal(formal.calls.length, 3, 'npm defaults off for all installers');
     assert.equal(formal.document.npmRun, undefined);
     assert.ok(formal.calls.every(({ inputs }) => !("office_component_version" in inputs)));
+    assert.ok(formal.calls.every(({ inputs }) => !('brand_request' in inputs)));
+    const brand = { ZL_BRAND_REQUEST: '示例 IDE' };
+    const branded = run(['--workflow', '--platform', 'all', '--release-kind', 'formal'], true, brand);
+    assert.deepEqual(branded.calls.map(({ inputs }) => inputs.brand_request), Array(3).fill(brand.ZL_BRAND_REQUEST));
+    const generated = run(['--workflow', '--platform', 'windows', '--generate', '--release-version', '1.7.17192'], true, brand);
+    assert.equal(generated.calls[0].inputs.brand_request, brand.ZL_BRAND_REQUEST);
     const office = run(['--workflow', '--office-component-version', '1.0.1', '--computer-use-commit', 'c'.repeat(40), '--companion-repository', 'example/private', '--companion-version', '1.0.2']);
     assert.deepEqual(office.calls.map(({ inputs }) => inputs.office_component_version), ['1.0.1', '1.0.1', '1.0.1', undefined]);
     assert.deepEqual(office.calls.map(({ inputs }) => inputs.assemble_office_plugin), [undefined, true, undefined, undefined]);
@@ -222,5 +241,13 @@ esac
     const all = run(['--dispatch', '--platform', 'linux', '--bundle-codex-runtime', '1']);
     assert.equal(all.calls.length, 3);
     assert.ok(all.calls.every(call => call.inputs.bundle_codex_runtime === '1'));
+    fs.mkdirSync(path.join(root, '.zhanlu'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.zhanlu/release-delivery.json'), JSON.stringify({
+      releaseVersion: '1.6.4', sourceRef: 'develop', deliveryProfile: 'default', assetsRepository: 'example/build', brandName: brand.ZL_BRAND_REQUEST,
+    }));
+    assert.equal(run(['--workflow'], true, brand).calls.length, 3);
+    for (const name of ['', 'Different']) {
+      assert.equal(run(['--workflow'], false, { ZL_BRAND_REQUEST: name }).calls.length, 0);
+    }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

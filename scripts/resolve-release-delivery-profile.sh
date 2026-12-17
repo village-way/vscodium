@@ -64,6 +64,10 @@ resolve_release_delivery_profile() {
         rm -rf "${temp_root}"
         return 1
     fi
+    if [[ -n "${ZL_BRAND_REQUEST:-}" ]] && ! ZL_BRAND_PREFIX="$(node "${package_root}/scripts/desktop-brand.mjs" prefix)"; then
+        rm -rf "${temp_root}"
+        return 1
+    fi
     if [[ -f "${package_root}/release_notes.md" ]]; then
         ZHANLU_RELEASE_NOTES_TEMPLATE="$(mktemp)"
         cp "${package_root}/release_notes.md" "${ZHANLU_RELEASE_NOTES_TEMPLATE}"
@@ -109,9 +113,11 @@ write_release_delivery_metadata() {
         --arg sourceCommit "${ZHANLU_DELIVERY_SOURCE_COMMIT:-}" \
         --arg profileDigest "${ZHANLU_DELIVERY_PROFILE_DIGEST:-}" \
         --arg assetsRepository "${ZHANLU_DELIVERY_ASSETS_REPOSITORY:-${ASSETS_REPOSITORY}}" \
+        --arg brandName "${ZL_BRAND_REQUEST:-}" \
         --arg officeComponentVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
         --argjson expectedAssets "${ZHANLU_DELIVERY_EXPECTED_ASSETS:?missing artifact contract}" \
         '{schemaVersion:1,releaseVersion:$releaseVersion,deliveryProfile:$profile,sourceRef:$sourceRef,sourceCommit:$sourceCommit,profileDigest:$profileDigest,assetsRepository:$assetsRepository,expectedAssets:($expectedAssets | walk(if type == "string" then gsub("__RELEASE_VERSION__";$releaseVersion) else . end))}
+         + (if $brandName == "" then {} else {brandName:$brandName} end)
          + (if $officeComponentVersion == "" then {} else {officeComponentVersion:$officeComponentVersion} end)' \
         > "${output}"
 }
