@@ -3,6 +3,9 @@ name: stable-windows
 on:
   workflow_dispatch:
     inputs:
+      brand_request:
+        type: string
+        description: Optional public build profile pinned to the selected source
       portal_request_id:
         type: string
         description: Build Portal request id (optional)
@@ -78,6 +81,11 @@ env:
   OS_NAME: windows
   VERSIONS_REPOSITORY: ${{ github.repository_owner }}/versions
   VSCODE_QUALITY: stable
+  ZL_PORTAL_REQUEST: ${{ inputs.portal_request_id || '' }}
+  ZL_BRAND_REQUEST: ${{ inputs.brand_request || '' }}
+  ZL_BRAND_TRIAL: ${{ inputs.brand_request != '' && inputs.generate_assets && 'true' || 'false' }}
+  ZL_MANUAL_BRAND_DRAFT: ${{ inputs.brand_request != '' && !inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode != 'approved' && 'true' || 'false' }}
+  ZL_BRAND_PROFILE: ${{ inputs.portal_request_id == '' && inputs.brand_request == '' && vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
   SOURCE_STORAGE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY || inputs.private_source_repository || '' }}
@@ -161,7 +169,7 @@ jobs:
 
       - name: Check existing VSCodium tags/releases
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           CHECK_ALL: 'yes'
         run: ./check_tags.sh
 
@@ -262,11 +270,12 @@ jobs:
         if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
 
       - name: Restore signed platform inputs
-        if: needs.platform_components.outputs.builtin_inputs == 'true' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
+        if: (needs.platform_components.outputs.builtin_inputs == 'true' || env.ZL_MANUAL_BRAND_DRAFT == 'true') && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
           target: win32-x64
           generate-assets: ${{ inputs.generate_assets && 'true' || 'false' }}
+          reuse-approved: ${{ env.ZL_MANUAL_BRAND_DRAFT }}
           token: ${{ !inputs.generate_assets && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
       - name: Build native Agent resources
@@ -326,6 +335,8 @@ jobs:
     needs:
       - check
       - compile
+    # zhanlu_change - a skipped optional signing job must not suppress packaging
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.compile.result == 'success' }}
     strategy:
       fail-fast: false
       # zhanlu_change start - the ARM64 job runs on windows-11-arm so the native Agent CLI for
@@ -379,6 +390,7 @@ jobs:
         if: env.SHOULD_BUILD == 'yes'
 
       - name: Check if signing is configured
+        if: env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true'
         id: check-signing
         shell: bash
         run: |
@@ -411,7 +423,7 @@ jobs:
       - name: Check existing VSCodium tags/releases
         env:
           ENABLE_MSI: ${{ vars.ENABLE_STABLE_MSI }} # zhanlu_change - WiX packages are opt-in
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
         run: ./check_tags.sh
         if: env.SHOULD_BUILD == 'yes'
 
@@ -456,11 +468,12 @@ jobs:
 
       # zhanlu_change start - the restored compile artifact already holds the arch-independent bundles
       - name: Restore signed platform inputs
-        if: needs.compile.outputs.builtin_inputs == 'true' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
+        if: (needs.compile.outputs.builtin_inputs == 'true' || env.ZL_MANUAL_BRAND_DRAFT == 'true') && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
           target: win32-${{ matrix.vscode_arch }}
           generate-assets: ${{ inputs.generate_assets && 'true' || 'false' }}
+          reuse-approved: ${{ env.ZL_MANUAL_BRAND_DRAFT }}
           token: ${{ !inputs.generate_assets && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
       - name: Refresh Agent resources for the target architecture
@@ -516,7 +529,7 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           npm_config_arch: ${{ matrix.vscode_arch }}
           npm_config_target_arch: ${{ matrix.vscode_arch }}
         run: ./build/windows/package.sh
@@ -582,11 +595,20 @@ jobs:
         run: ./prepare_checksums.sh
         if: env.SHOULD_BUILD == 'yes' && (env.SHOULD_DEPLOY == 'yes' || github.event.inputs.generate_assets == 'true')
 
+      - name: Upload verified profile receipt
+        if: inputs.brand_request != '' && env.SHOULD_BUILD == 'yes' && env.DISABLED != 'yes'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: profile-${{ matrix.vscode_arch }}-${{ fromJSON(inputs.brand_request).fingerprint }}
+          path: ${{ runner.temp }}/profile-receipt.json
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
-        run: ./release.sh
-        if: env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
+        if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
       - name: Encrypt delivery artifact
@@ -612,7 +634,7 @@ jobs:
 
   platform_components:
     needs: check
-    if: inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets
+    if: (inputs.brand_request == '' || (!inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode == 'approved')) && (inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets)
     permissions:
       contents: write
     uses: ./.github/workflows/build-platform-components.yml

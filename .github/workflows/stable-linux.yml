@@ -3,6 +3,9 @@ name: stable-linux
 on:
   workflow_dispatch:
     inputs:
+      brand_request:
+        type: string
+        description: Optional public build profile pinned to the selected source
       portal_request_id:
         type: string
         description: Build Portal request id (optional)
@@ -83,6 +86,11 @@ env:
   OS_NAME: linux
   VERSIONS_REPOSITORY: ${{ github.repository_owner }}/versions
   VSCODE_QUALITY: stable
+  ZL_PORTAL_REQUEST: ${{ inputs.portal_request_id || '' }}
+  ZL_BRAND_REQUEST: ${{ inputs.brand_request || '' }}
+  ZL_BRAND_TRIAL: ${{ inputs.brand_request != '' && inputs.generate_assets && 'true' || 'false' }}
+  ZL_MANUAL_BRAND_DRAFT: ${{ inputs.brand_request != '' && !inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode != 'approved' && 'true' || 'false' }}
+  ZL_BRAND_PROFILE: ${{ inputs.portal_request_id == '' && inputs.brand_request == '' && vars.ZL_STABLE_BRAND_PROFILE || '' }}
   SOURCE_SUBDIR: ${{ vars.SOURCE_SUBDIR || '' }} # zhanlu_change - build tree subdirectory inside the source repository; empty for a root layout
   PRIVATE_SOURCE_REPOSITORY: ${{ inputs.private_source_repository || '' }}
   SOURCE_STORAGE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY || inputs.private_source_repository || '' }}
@@ -168,7 +176,7 @@ jobs:
 
       - name: Check existing VSCodium tags/releases
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           CHECK_ALL: 'yes'
         run: ./check_tags.sh
 
@@ -372,11 +380,12 @@ jobs:
       # zhanlu_change end
 
       - name: Restore signed platform inputs
-        if: needs.platform_components.outputs.builtin_inputs == 'true' && env.DISABLED != 'yes' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
+        if: (needs.platform_components.outputs.builtin_inputs == 'true' || env.ZL_MANUAL_BRAND_DRAFT == 'true') && env.DISABLED != 'yes' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
           target: linux-x64
           generate-assets: ${{ inputs.generate_assets && 'true' || 'false' }}
+          reuse-approved: ${{ env.ZL_MANUAL_BRAND_DRAFT }}
           token: ${{ !inputs.generate_assets && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
       - name: Build native Agent resources
@@ -546,13 +555,13 @@ jobs:
 
       - name: Install GH
         run: ./build/linux/install_gh.sh
-        if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
+        if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       - name: Check existing VSCodium tags/releases
         env:
           CHECK_REH: 'no'
           DISABLE_APPIMAGE: ${{ vars.DISABLE_STABLE_APPIMAGE }}
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
         run: ./check_tags.sh
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes'
 
@@ -585,11 +594,12 @@ jobs:
       # zhanlu_change end
 
       - name: Restore signed platform inputs
-        if: needs.compile.outputs.builtin_inputs == 'true' && env.DISABLED != 'yes' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
+        if: (needs.compile.outputs.builtin_inputs == 'true' || env.ZL_MANUAL_BRAND_DRAFT == 'true') && env.DISABLED != 'yes' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
           target: linux-${{ matrix.vscode_arch }}
           generate-assets: ${{ inputs.generate_assets && 'true' || 'false' }}
+          reuse-approved: ${{ env.ZL_MANUAL_BRAND_DRAFT }}
           token: ${{ !inputs.generate_assets && secrets.STRONGER_GITHUB_TOKEN || '' }}
 
       - name: Refresh Agent resources for the target architecture
@@ -610,7 +620,7 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           npm_config_arch: ${{ matrix.npm_arch }}
         run: ./build/linux/package_bin.sh
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes'
@@ -623,12 +633,21 @@ jobs:
         run: ./prepare_assets.sh
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes' && (env.SHOULD_DEPLOY == 'yes' || github.event.inputs.generate_assets == 'true')
 
+      - name: Upload verified profile receipt
+        if: inputs.brand_request != '' && env.SHOULD_BUILD == 'yes' && env.DISABLED != 'yes'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: profile-${{ matrix.vscode_arch }}-${{ fromJSON(inputs.brand_request).fingerprint }}
+          path: ${{ runner.temp }}/profile-receipt.json
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
-        if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
+        if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
       - name: Encrypt delivery artifact
@@ -714,10 +733,10 @@ jobs:
 
       - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
-        if: env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
+        if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_BUILD == 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       - name: Encrypt delivery artifact
         env:
@@ -823,11 +842,11 @@ jobs:
 
       - name: Install GH
         run: ./build/linux/install_gh.sh
-        if: env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes'
+        if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes'
 
       - name: Check existing VSCodium tags/releases
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           CHECK_ONLY_REH: 'yes'
         run: ./check_tags.sh
         if: env.DISABLED != 'yes'
@@ -871,17 +890,17 @@ jobs:
 
       - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && env.ZL_MANUAL_BRAND_DRAFT != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           npm_config_arch: ${{ matrix.npm_arch }}
         run: ./build/linux/package_reh.sh
         if: env.DISABLED != 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no' || github.event.inputs.generate_assets == 'true')
 
       - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
-        if: env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no')
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
+        if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no')
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
       - name: Encrypt delivery artifact
@@ -972,11 +991,11 @@ jobs:
 
       - name: Install GH
         run: ./build/linux/install_gh.sh
-        if: env.SHOULD_DEPLOY == 'yes'
+        if: env.ZL_BRAND_TRIAL != 'true' && env.SHOULD_DEPLOY == 'yes'
 
       - name: Check existing VSCodium tags/releases
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }} # zhanlu_change - customer asset repositories require cross-repo access
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }} # zhanlu_change - customer asset repositories require cross-repo access
           CHECK_ONLY_REH: 'yes'
         run: ./check_tags.sh
 
@@ -1041,10 +1060,10 @@ jobs:
 
       - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ env.ZL_BRAND_TRIAL != 'true' && secrets.STRONGER_GITHUB_TOKEN || '' }}
           GITHUB_USERNAME: ${{ github.repository_owner }}
-        run: ./release.sh
-        if: env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no')
+        run: bash .build-entry/verify-brand-draft.sh && ./release.sh
+        if: env.ZL_BRAND_TRIAL != 'true' && env.DISABLED != 'yes' && env.SHOULD_DEPLOY == 'yes' && (env.SHOULD_BUILD_REH != 'no' || env.SHOULD_BUILD_REH_WEB != 'no')
 
       # zhanlu_change start - protect workflow-only delivery without altering install packages
       - name: Encrypt delivery artifact
@@ -1070,7 +1089,7 @@ jobs:
 
   platform_components:
     needs: check
-    if: inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets
+    if: (inputs.brand_request == '' || (!inputs.generate_assets && fromJSON(inputs.brand_request || '{}').request.mode == 'approved')) && (inputs.office_component_version != '' || needs.check.outputs.SHOULD_DEPLOY == 'yes' || inputs.generate_assets)
     permissions:
       contents: write
     uses: ./.github/workflows/build-platform-components.yml

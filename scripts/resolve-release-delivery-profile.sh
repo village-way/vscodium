@@ -110,8 +110,10 @@ write_release_delivery_metadata() {
         --arg profileDigest "${ZHANLU_DELIVERY_PROFILE_DIGEST:-}" \
         --arg assetsRepository "${ZHANLU_DELIVERY_ASSETS_REPOSITORY:-${ASSETS_REPOSITORY}}" \
         --arg officeComponentVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
+        --arg brandFingerprint "${ZL_RELEASE_BRAND_FINGERPRINT:-}" \
         --argjson expectedAssets "${ZHANLU_DELIVERY_EXPECTED_ASSETS:?missing artifact contract}" \
         '{schemaVersion:1,releaseVersion:$releaseVersion,deliveryProfile:$profile,sourceRef:$sourceRef,sourceCommit:$sourceCommit,profileDigest:$profileDigest,assetsRepository:$assetsRepository,expectedAssets:($expectedAssets | walk(if type == "string" then gsub("__RELEASE_VERSION__";$releaseVersion) else . end))}
-         + (if $officeComponentVersion == "" then {} else {officeComponentVersion:$officeComponentVersion} end)' \
+         + (if $officeComponentVersion == "" then {} else {officeComponentVersion:$officeComponentVersion} end)
+         + (if $brandFingerprint == "" then {} else {brandFingerprint:$brandFingerprint} end)' \
         > "${output}"
 }
