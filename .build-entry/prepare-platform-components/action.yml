@@ -44,6 +44,10 @@ runs:
           exit 1
         fi
         if [[ -f "$recipe" ]]; then
+          if ! grep -Fq 'Office build protocol v2' "$recipe"; then
+            echo 'This Office recipe requires the matching historical workflow or prebuilt assets.' >&2
+            exit 1
+          fi
           echo 'available=true' >> "$GITHUB_OUTPUT"
           if grep -Fq download-builtins "$recipe"; then
             echo 'builtin_inputs=true' >> "$GITHUB_OUTPUT"

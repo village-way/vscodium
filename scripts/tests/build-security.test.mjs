@@ -509,23 +509,52 @@ test('stable Linux keeps native Bridge preparation and Bun in the packaging job'
   assert.match(desktop, /uses: \.\/\.build-entry\/setup-bun/, 'stable desktop packaging installs Bun');
 });
 
-test('portal builds sign in an isolated job with the configured signer', { skip: !publicEntry }, () => {
+test('Office uploads isolate release credentials from the selected source', { skip: !publicEntry }, () => {
   const components = fs.readFileSync(path.join(root, '.github/workflows/build-platform-components.yml'), 'utf8');
-  const candidate = components.split(/^  build_candidates:$/m)[1].split(/^  sign_components:$/m)[0];
-  const signer = components.split(/^  sign_components:$/m)[1];
-  assert.doesNotMatch(candidate, /environment:|secrets\.(?:PLATFORM_COMPONENT_SIGNING_KEY|release_token)/);
-  assert.match(candidate, /PLATFORM_COMPONENT_SIGNING_KEY_ID=candidate/);
-  assert.match(candidate, /scripts\/source-artifact\.mjs encrypt/);
-  assert.match(signer, /^    environment: office-component-signing$/m);
-  assert.match(signer, /companion-ref: \$\{\{ vars\.PLATFORM_COMPONENT_SIGNER_COMMIT \}\}/);
-  assert.match(signer, /companion-source[^\n]+build-release-components\.py/);
-  assert.match(signer, /PLATFORM_COMPONENT_SIGNING_KEY: \$\{\{ secrets\.PLATFORM_COMPONENT_SIGNING_KEY \}\}/);
-
+  const [builder, publisher] = components.split(/^  publish:$/m);
+  assert.doesNotMatch(builder, /environment:|secrets\.release_token|GH_TOKEN:|contents: write/);
+  assert.match(builder, /scripts\/source-artifact\.mjs encrypt/);
+  assert.match(publisher, /scripts\/source-artifact\.mjs decrypt/);
+  assert.match(publisher, /scripts\/office-release\.py publish/);
+  assert.doesNotMatch(publisher, /checkout-build-inputs|build-source|companion-source/);
+  const [assembler, pluginPublisher] = platformWorkflow('stable', 'linux').split(/^  office_plugin:$/m)[1].split(/^  publish_office_plugin:$/m);
+  assert.doesNotMatch(assembler.split('checkout-build-inputs')[1], /GH_TOKEN:|STRONGER_GITHUB_TOKEN/);
+  assert.doesNotMatch(pluginPublisher, /checkout-build-inputs|build-source/);
   for (const platform of ['linux', 'macos', 'windows']) {
     const caller = platformWorkflow('stable', platform).split(/^  platform_components:$/m)[1].split(/^  [\w-]+:$/m)[0];
-    assert.match(caller, /^      PLATFORM_COMPONENT_SIGNING_KEY: \$\{\{ secrets\.PLATFORM_COMPONENT_SIGNING_KEY \}\}$/m, platform);
     assert.match(caller, /source_artifact_key: \$\{\{ secrets\.SOURCE_ARTIFACT_KEY \}\}/);
-    assert.match(caller, /release_token: \$\{\{ !startsWith\(github\.ref, 'refs\/tags\/build-request-signing-'\)/);
+    assert.match(caller, /release_token: \$\{\{ secrets\.STRONGER_GITHUB_TOKEN \}\}/);
+  }
+});
+
+test('Office uploads bind both delivery profiles to the selected draft', { skip: !publicEntry }, () => {
+  const check = `
+import json, os, runpy, sys
+draft = runpy.run_path(sys.argv[1])["Draft"]()
+metadata = json.loads(sys.argv[2])
+def gh(command, *args):
+    if command == "view":
+        assets = [{"name": "zhanlu-delivery.json"}] if metadata else []
+        return json.dumps({"tagName": sys.argv[3], "isDraft": True, "assets": assets})
+    assert command == "download" and args == ("--pattern", "zhanlu-delivery.json", "--output", "-")
+    return sys.argv[2]
+draft.gh = gh
+draft.assets()
+`;
+  for (const profile of ['default', 'guoshu']) {
+    const tag = profile === 'guoshu' ? 'guoshu-1.7.2' : '1.7.2';
+    const metadata = { releaseVersion: '1.7.2', sourceCommit: 'a'.repeat(40), assetsRepository: 'org/assets', deliveryProfile: profile };
+    const verify = (data, ref = 'refs/tags/build-request-req') => spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+      ['-B', '-c', check, path.join(root, 'scripts/office-release.py'), JSON.stringify(data), tag], {
+        env: { ...process.env, ZHANLU_DELIVERY_PROFILE: profile, GITHUB_REF: ref, ASSETS_REPOSITORY: 'org/assets',
+          RELEASE_VERSION: '1.7.2', SOURCE_COMMIT: metadata.sourceCommit, GITHUB_SHA: 'b'.repeat(40), ZL_OFFICE_COMPONENT_VERSION: '' },
+        encoding: 'utf8',
+      });
+    const accepted = verify(metadata);
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.match(verify(null).stderr, /requires draft delivery metadata/);
+    assert.equal(verify(null, 'refs/heads/develop').status, 0);
+    assert.match(verify({ ...metadata, sourceCommit: 'b'.repeat(40) }).stderr, /pinned draft Release/);
   }
 });
 

@@ -64,7 +64,7 @@ on:
         description: Exact Office component version (optional)
       assemble_office_plugin:
         type: boolean
-        description: Assemble a plugin from all six signed component targets
+        description: Assemble a plugin from all six component targets
       version_time_patch:
         type: string
         description: Internal 4-digit VS Code compatibility patch (optional)
@@ -76,7 +76,6 @@ run-name: stable-linux · ${{ inputs.release_version || github.event.client_payl
 env:
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || github.event.client_payload.brand_request || '' }}
   ZL_BRAND_ASSET_PREFIX: ${{ inputs.brand_asset_prefix || github.event.client_payload.brand_asset_prefix || '' }}
-  ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
   ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
   ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
   GITHUB_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref_name }} # zhanlu_change - wrapper checkout follows the triggering ref
@@ -379,7 +378,7 @@ jobs:
         if: env.ZHANLU_BUNDLE_CODEX_RUNTIME == '1' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
       # zhanlu_change end
 
-      - name: Restore signed platform inputs
+      - name: Restore platform inputs
         if: needs.platform_components.outputs.builtin_inputs == 'true' && env.DISABLED != 'yes' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
@@ -592,7 +591,7 @@ jobs:
         if: env.DISABLED != 'yes' && env.ZHANLU_BUNDLE_CODEX_RUNTIME == '1' && matrix.runtime_target != '' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
       # zhanlu_change end
 
-      - name: Restore signed platform inputs
+      - name: Restore platform inputs
         if: needs.compile.outputs.builtin_inputs == 'true' && env.DISABLED != 'yes' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
@@ -1096,8 +1095,7 @@ jobs:
       source_key: ${{ inputs.private_source_repository != '' && secrets.PRIVATE_SOURCE_DEPLOY_KEY || '' }}
       app_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
       source_artifact_key: ${{ secrets.SOURCE_ARTIFACT_KEY }}
-      PLATFORM_COMPONENT_SIGNING_KEY: ${{ secrets.PLATFORM_COMPONENT_SIGNING_KEY }}
-      release_token: ${{ !startsWith(github.ref, 'refs/tags/build-request-signing-') && secrets.STRONGER_GITHUB_TOKEN || '' }}
+      release_token: ${{ secrets.STRONGER_GITHUB_TOKEN }}
 
   office_plugin:
     needs: [check, build, platform_components]
@@ -1109,6 +1107,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Fetch and verify all six targets from the draft
+        env:
+          GH_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
+          SOURCE_COMMIT: ${{ needs.check.outputs.MS_COMMIT }}
+          RELEASE_VERSION: ${{ needs.check.outputs.RELEASE_VERSION }}
+        run: python3 -B scripts/office-release.py download "$RUNNER_TEMP/office-inputs"
       - uses: ./.build-entry/checkout-build-inputs
         with:
           source-repository: ${{ inputs.private_source_repository || vars.SOURCE_REPOSITORY }}
@@ -1124,9 +1128,57 @@ jobs:
           no-cache: true
       - name: Assemble and verify the Office plugin
         env:
-          GH_TOKEN: ${{ secrets.STRONGER_GITHUB_TOKEN }}
           SOURCE_COMMIT: ${{ needs.check.outputs.MS_COMMIT }}
           RELEASE_VERSION: ${{ needs.check.outputs.RELEASE_VERSION }}
         run: |
           python3 -B "build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/office/build-release-components.py" \
-            assemble-office-plugin build-source
+            assemble-office-plugin build-source "$RUNNER_TEMP/office-inputs" "$RUNNER_TEMP/office-plugin"
+      - name: Encrypt Office plugin
+        env:
+          SOURCE_ARTIFACT_KEY: ${{ secrets.SOURCE_ARTIFACT_KEY }}
+        run: |
+          mkdir "$RUNNER_TEMP/office-transport"
+          for item in "$RUNNER_TEMP/office-plugin"/*.zip{,.sha256}; do
+            node scripts/source-artifact.mjs encrypt "$item" "$RUNNER_TEMP/office-transport/${item##*/}.enc"
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: office-inputs-plugin
+          path: ${{ runner.temp }}/office-transport/*.enc
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  publish_office_plugin:
+    needs: [check, office_plugin]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: office-inputs-plugin
+          path: ${{ runner.temp }}/office-transport
+      - name: Decrypt Office artifacts
+        shell: bash
+        env:
+          SOURCE_ARTIFACT_KEY: ${{ secrets.SOURCE_ARTIFACT_KEY }}
+        run: |
+          mkdir "$RUNNER_TEMP/office-output"
+          for item in "$RUNNER_TEMP/office-transport"/*.enc; do
+            name="${item##*/}"
+            [[ -f "$item" && ! -L "$item" && "$name" =~ ^[A-Za-z0-9._-]+\.zip(\.sha256)?\.enc$ ]]
+            node scripts/source-artifact.mjs decrypt "$item" "$RUNNER_TEMP/office-output/${name%.enc}"
+          done
+      - name: Verify and upload Office artifacts to the pinned draft
+        env:
+          GH_TOKEN: ${{ env.ASSETS_REPOSITORY == github.repository && github.token || secrets.STRONGER_GITHUB_TOKEN }}
+          SOURCE_COMMIT: ${{ needs.check.outputs.MS_COMMIT }}
+          RELEASE_VERSION: ${{ needs.check.outputs.RELEASE_VERSION }}
+        run: python3 -B scripts/office-release.py publish "$RUNNER_TEMP/office-output" plugin

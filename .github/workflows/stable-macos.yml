@@ -73,7 +73,6 @@ run-name: stable-macos · ${{ inputs.release_version || github.event.client_payl
 env:
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || github.event.client_payload.brand_request || '' }}
   ZL_BRAND_ASSET_PREFIX: ${{ inputs.brand_asset_prefix || github.event.client_payload.brand_asset_prefix || '' }}
-  ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
   ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
   GITHUB_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref_name }} # zhanlu_change - wrapper checkout follows the triggering ref
   APP_NAME: Zhanlu
@@ -181,7 +180,7 @@ jobs:
         run: ./write_zhanlu_root_env.sh
         if: env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch'
 
-      - name: Restore signed platform inputs
+      - name: Restore platform inputs
         if: needs.platform_components.outputs.builtin_inputs == 'true' && (env.SHOULD_BUILD == 'yes' || github.event_name == 'repository_dispatch')
         uses: ./.build-entry/restore-platform-inputs
         with:
@@ -286,5 +285,4 @@ jobs:
       source_key: ${{ inputs.private_source_repository != '' && secrets.PRIVATE_SOURCE_DEPLOY_KEY || '' }}
       app_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
       source_artifact_key: ${{ secrets.SOURCE_ARTIFACT_KEY }}
-      PLATFORM_COMPONENT_SIGNING_KEY: ${{ secrets.PLATFORM_COMPONENT_SIGNING_KEY }}
-      release_token: ${{ !startsWith(github.ref, 'refs/tags/build-request-signing-') && secrets.STRONGER_GITHUB_TOKEN || '' }}
+      release_token: ${{ secrets.STRONGER_GITHUB_TOKEN }}
