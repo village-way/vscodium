@@ -64,7 +64,7 @@ resolve_release_delivery_profile() {
         rm -rf "${temp_root}"
         return 1
     fi
-    if [[ -n "${ZL_BRAND_REQUEST:-}" ]] && ! ZL_BRAND_PREFIX="$(node "${package_root}/scripts/desktop-brand.mjs" prefix)"; then
+    if [[ -n "${ZL_BRAND_REQUEST:-}" || -n "${ZL_BRAND_ASSET_PREFIX:-}" ]] && ! ZL_BRAND_PREFIX="$(node "${package_root}/scripts/desktop-brand.mjs" prefix)"; then
         rm -rf "${temp_root}"
         return 1
     fi
@@ -106,6 +106,10 @@ prepare_release_delivery_profile() {
 
 write_release_delivery_metadata() {
     local output="$1"
+    local canonical_brand="${ZL_BRAND_REQUEST:-}"
+    if [[ "${canonical_brand}" == "Zhanlu" ]]; then
+        canonical_brand=""
+    fi
     jq -n \
         --arg profile "${ZHANLU_DELIVERY_PROFILE:-default}" \
         --arg releaseVersion "${RELEASE_VERSION:-${VERSION:-}}" \
@@ -113,11 +117,13 @@ write_release_delivery_metadata() {
         --arg sourceCommit "${ZHANLU_DELIVERY_SOURCE_COMMIT:-}" \
         --arg profileDigest "${ZHANLU_DELIVERY_PROFILE_DIGEST:-}" \
         --arg assetsRepository "${ZHANLU_DELIVERY_ASSETS_REPOSITORY:-${ASSETS_REPOSITORY}}" \
-        --arg brandName "${ZL_BRAND_REQUEST:-}" \
+        --arg brandName "${canonical_brand}" \
+        --arg brandAssetPrefix "${ZL_BRAND_ASSET_PREFIX:-}" \
         --arg officeComponentVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
         --argjson expectedAssets "${ZHANLU_DELIVERY_EXPECTED_ASSETS:?missing artifact contract}" \
         '{schemaVersion:1,releaseVersion:$releaseVersion,deliveryProfile:$profile,sourceRef:$sourceRef,sourceCommit:$sourceCommit,profileDigest:$profileDigest,assetsRepository:$assetsRepository,expectedAssets:($expectedAssets | walk(if type == "string" then gsub("__RELEASE_VERSION__";$releaseVersion) else . end))}
          + (if $brandName == "" then {} else {brandName:$brandName} end)
+         + (if $brandAssetPrefix == "" then {} else {brandAssetPrefix:$brandAssetPrefix} end)
          + (if $officeComponentVersion == "" then {} else {officeComponentVersion:$officeComponentVersion} end)' \
         > "${output}"
 }

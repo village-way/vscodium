@@ -227,10 +227,15 @@ else
 fi
 
 # zhanlu_change start - pinned builds may recover drafts but never rewrite published or unrelated releases
+canonical_brand="${ZL_BRAND_REQUEST:-}"
+if [[ "${canonical_brand}" == "Zhanlu" ]]; then
+    canonical_brand=""
+fi
+canonical_brand_prefix="${ZL_BRAND_ASSET_PREFIX:-}"
 replace_metadata=
 if [[ "$UPDATE_EXISTING" == true ]]; then
     pinned=false
-    if [[ -n "${RELEASE_WORKFLOW_COMMIT:-}" || -n "${ZL_OFFICE_COMPONENT_VERSION:-}" || -n "${ZL_BRAND_REQUEST:-}" ]]; then
+    if [[ -n "${RELEASE_WORKFLOW_COMMIT:-}" || -n "${ZL_OFFICE_COMPONENT_VERSION:-}" || -n "${canonical_brand}" || -n "${canonical_brand_prefix}" ]]; then
         pinned=true
         [[ "$(gh release view "$VERSION" --repo "$ASSETS_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] || { echo 'Published releases cannot be rebuilt; choose a new version' >&2; exit 1; }
     fi
@@ -238,9 +243,9 @@ if [[ "$UPDATE_EXISTING" == true ]]; then
     if jq -e 'index("zhanlu-delivery.json") != null' <<<"$existing_assets" >/dev/null; then
         metadata_dir="$(mktemp -d)"
         if ! gh release download "$VERSION" --repo "$ASSETS_REPOSITORY" --pattern zhanlu-delivery.json --dir "$metadata_dir" >/dev/null 2>&1 || \
-            ! jq -e --arg brand "${ZL_BRAND_REQUEST:-}" --argjson pinned "$pinned" \
+            ! jq -e --arg brand "${canonical_brand}" --arg brandPrefix "${canonical_brand_prefix}" --argjson pinned "$pinned" \
                 --arg version "$VERSION" --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg profile "$ZHANLU_DELIVERY_PROFILE" --arg digest "$ZHANLU_DELIVERY_PROFILE_DIGEST" --arg repository "$ASSETS_REPOSITORY" --arg officeVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
-                '(.brandName // "") == $brand and ($pinned == false or
+                '(if (.brandName // "") == "Zhanlu" then "" else (.brandName // "") end) == $brand and (.brandAssetPrefix // "") == $brandPrefix and ($pinned == false or
                  (.releaseVersion == $version and .sourceCommit == $source and .deliveryProfile == $profile and
                   .profileDigest == $digest and .assetsRepository == $repository and (.officeComponentVersion // "") == $officeVersion))' "$metadata_dir/zhanlu-delivery.json" >/dev/null; then
             rm -rf "$metadata_dir"
@@ -258,7 +263,7 @@ fi
 
 # 准备变量
 APP_NAME_LC="$( echo "${APP_NAME}" | awk '{print tolower($0)}' )"
-if [[ -n "${ZL_BRAND_REQUEST:-}" ]]; then
+if [[ -n "${canonical_brand}" ]]; then
     [[ "${ZL_BRAND_PREFIX:-}" =~ ^[a-zA-Z0-9-]+$ ]] || { echo 'Invalid desktop asset prefix' >&2; exit 1; }
     APP_NAME="${ZL_BRAND_PREFIX}"
     BINARY_NAME="${ZL_BRAND_PREFIX}"

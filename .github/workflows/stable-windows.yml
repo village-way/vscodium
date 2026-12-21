@@ -6,6 +6,9 @@ on:
       brand_request:
         type: string
         description: Optional desktop application name
+      brand_asset_prefix:
+        type: string
+        description: Optional ASCII desktop installer filename prefix
       portal_request_id:
         type: string
         description: Build Portal request id (optional)
@@ -69,6 +72,7 @@ run-name: stable-windows · ${{ inputs.release_version || github.event.client_pa
 
 env:
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || github.event.client_payload.brand_request || '' }}
+  ZL_BRAND_ASSET_PREFIX: ${{ inputs.brand_asset_prefix || github.event.client_payload.brand_asset_prefix || '' }}
   ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
   ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
   GITHUB_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref_name }} # zhanlu_change - wrapper checkout follows the triggering ref

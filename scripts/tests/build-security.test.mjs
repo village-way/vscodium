@@ -244,6 +244,13 @@ test('branded artifacts require pinned source support and use the exact UTF-8 na
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const hash = createHash('sha256').update(env.ZL_BRAND_REQUEST).digest('hex');
   assert.ok(fs.readFileSync(githubEnv, 'utf8').includes('ZL_BRAND_SUFFIX=-' + hash));
+
+  const withPrefix = subdirSourceFixture(true);
+  const prefixEnv = { ZL_BRAND_REQUEST: 'MoMA Code', ZL_BRAND_ASSET_PREFIX: 'MoMA' };
+  const prefixResult = withPrefix.invoke(prefixEnv);
+  assert.equal(prefixResult.status, 0, prefixResult.stdout + prefixResult.stderr);
+  const prefixHash = createHash('sha256').update('MoMA Code\0MoMA').digest('hex');
+  assert.ok(fs.readFileSync(withPrefix.githubEnv, 'utf8').includes('ZL_BRAND_SUFFIX=-' + prefixHash));
 });
 
 test('source fetch retries a transient failure and gives up after four attempts', { skip: !publicEntry }, () => {
