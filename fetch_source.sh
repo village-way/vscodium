@@ -314,6 +314,13 @@ export ZHANLU_DELIVERY_PROFILE_DIGEST="${ZHANLU_DELIVERY_PROFILE_DIGEST:-}"
 # zhanlu_change end
 
 # for GH actions / CI environments
+if [[ -n "${ZL_BRAND_REQUEST:-}" || -n "${ZL_BRAND_ASSET_PREFIX:-}" ]]; then
+    # Older source revisions must not silently ship the default desktop brand.
+    node scripts/desktop-brand.mjs prefix >/dev/null
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+        node -e 'const raw = process.env.ZL_BRAND_REQUEST || ""; const brand = raw === "Zhanlu" ? "" : raw; const prefix = process.env.ZL_BRAND_ASSET_PREFIX || ""; if (brand) { const key = prefix ? brand + "\0" + prefix : brand; console.log("ZL_BRAND_SUFFIX=-" + require("crypto").createHash("sha256").update(key).digest("hex")); }' >> "${GITHUB_ENV}"
+    fi
+fi
 if [[ "${GITHUB_ENV}" ]]; then
     echo "SOURCE_COMMIT=${SOURCE_COMMIT}" >> "${GITHUB_ENV}"
     echo "SOURCE_BRANCH=${SOURCE_BRANCH}" >> "${GITHUB_ENV}"

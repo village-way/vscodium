@@ -3,6 +3,12 @@ name: stable-windows
 on:
   workflow_dispatch:
     inputs:
+      brand_request:
+        type: string
+        description: Optional desktop application name
+      brand_asset_prefix:
+        type: string
+        description: Optional ASCII desktop installer filename prefix
       portal_request_id:
         type: string
         description: Build Portal request id (optional)
@@ -65,6 +71,8 @@ on:
 run-name: stable-windows · ${{ inputs.release_version || github.event.client_payload.release_version || 'auto' }} · ${{ inputs.portal_request_id || github.event.client_payload.portal_request_id || github.run_id }}
 
 env:
+  ZL_BRAND_REQUEST: ${{ inputs.brand_request || github.event.client_payload.brand_request || '' }}
+  ZL_BRAND_ASSET_PREFIX: ${{ inputs.brand_asset_prefix || github.event.client_payload.brand_asset_prefix || '' }}
   ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
   ZL_OFFICE_COMPONENT_VERSION: ${{ inputs.office_component_version }}
   GITHUB_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref_name }} # zhanlu_change - wrapper checkout follows the triggering ref
@@ -599,7 +607,7 @@ jobs:
       - name: Upload assets
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: bin-${{ matrix.vscode_arch }}
+          name: bin-${{ matrix.vscode_arch }}${{ env.ZL_BRAND_SUFFIX }}
           path: delivery-assets.tar.enc # zhanlu_change - no plaintext delivery archives
           retention-days: 3
           if-no-files-found: error # zhanlu_change - reject missing ciphertext

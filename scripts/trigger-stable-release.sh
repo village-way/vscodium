@@ -448,6 +448,15 @@ resolve_delivery_pin() {
             prepare_release_delivery_profile "${SOURCE_BRANCH}" "${DELIVERY_PROFILE}" "${REPO}"
         fi
     fi
+    local canonical_brand="${ZL_BRAND_REQUEST:-}"
+    if [[ "${canonical_brand}" == "Zhanlu" ]]; then
+        canonical_brand=""
+    fi
+    if [[ -n "${metadata}" ]] && ! jq -e --arg brand "${canonical_brand}" --arg brandPrefix "${ZL_BRAND_ASSET_PREFIX:-}" '(if (.brandName // "") == "Zhanlu" then "" else (.brandName // "") end) == $brand and (.brandAssetPrefix // "") == $brandPrefix' "${metadata}" >/dev/null; then
+        print_error "Release ${RELEASE_VERSION} 已绑定其他品牌或安装包前缀，请使用新版本"
+        rm -rf "${metadata_dir}"
+        exit 1
+    fi
     rm -rf "${metadata_dir}"
     export ZHANLU_DELIVERY_PROFILE="${DELIVERY_PROFILE}"
     export ZHANLU_DELIVERY_SOURCE_COMMIT ZHANLU_DELIVERY_PROFILE_DIGEST ZHANLU_DELIVERY_ASSETS_REPOSITORY
@@ -592,6 +601,16 @@ trigger_workflow() {
     wf_fields+=(-f "profile_digest=${ZHANLU_DELIVERY_PROFILE_DIGEST}")
     wf_fields+=(-f "assets_repository=${ZHANLU_DELIVERY_ASSETS_REPOSITORY}")
     wf_fields+=(-f "release_version=${RELEASE_VERSION}")
+    local canonical_brand="${ZL_BRAND_REQUEST:-}"
+    if [[ "${canonical_brand}" == "Zhanlu" ]]; then
+        canonical_brand=""
+    fi
+    if [[ -n "${canonical_brand}" ]]; then
+        wf_fields+=(-f "brand_request=${canonical_brand}")
+    fi
+    if [[ -n "${ZL_BRAND_ASSET_PREFIX:-}" ]]; then
+        wf_fields+=(-f "brand_asset_prefix=${ZL_BRAND_ASSET_PREFIX}")
+    fi
     if [[ -n "${OFFICE_COMPONENT_VERSION}" ]]; then
         wf_fields+=(-f "office_component_version=${OFFICE_COMPONENT_VERSION}")
     fi

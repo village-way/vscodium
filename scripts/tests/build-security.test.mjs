@@ -4,7 +4,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -190,7 +190,7 @@ test('failed fetch scrubs legacy remotes without writing or logging the canary t
   assert.equal(fs.existsSync(path.join(home, '.git-credentials')), false);
 });
 
-function subdirSourceFixture() {
+function subdirSourceFixture(withBrand = false) {
   const cwd = temporary(), home = path.join(cwd, 'home'), source = path.join(cwd, 'origin');
   fs.mkdirSync(home);
   fs.cpSync(path.join(root, 'scripts'), path.join(cwd, 'scripts'), { recursive: true });
@@ -199,6 +199,10 @@ function subdirSourceFixture() {
     ['packaging/get_repo.sh', 'echo packaged\n'], ['packaging/.nvmrc', '24\n'], ['packaging/upstream/stable.json', '{"tag":"1.0.0"}\n']]) {
     fs.mkdirSync(path.dirname(path.join(source, name)), { recursive: true });
     fs.writeFileSync(path.join(source, name), content);
+  }
+  if (withBrand) {
+    fs.mkdirSync(path.join(source, 'packaging/scripts'));
+    fs.writeFileSync(path.join(source, 'packaging/scripts/desktop-brand.mjs'), 'if (process.argv[2] !== "prefix") process.exit(1);');
   }
   const git = (args, options = {}) => run('git', args, { cwd: source, env: { HOME: home }, ...options });
   git(['init', '-q']); git(['add', '.']);
@@ -230,6 +234,23 @@ test('subdirectory source layout copies the build tree and reuses the fetched co
   const exported = fs.readFileSync(githubEnv, 'utf8');
   assert.match(exported, new RegExp(`^ZHANLU_CORE_GIT_DIR=.*\\.source-repo$`, 'm'));
   assert.match(exported, new RegExp(`^ZHANLU_CORE_REF=${commit}$`, 'm'));
+});
+
+test('branded artifacts require pinned source support and use the exact UTF-8 name digest', { skip: !publicEntry }, () => {
+  const env = { ZL_BRAND_REQUEST: '示例 IDE' };
+  assert.notEqual(subdirSourceFixture().invoke(env).status, 0);
+  const { invoke, githubEnv } = subdirSourceFixture(true);
+  const result = invoke(env);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const hash = createHash('sha256').update(env.ZL_BRAND_REQUEST).digest('hex');
+  assert.ok(fs.readFileSync(githubEnv, 'utf8').includes('ZL_BRAND_SUFFIX=-' + hash));
+
+  const withPrefix = subdirSourceFixture(true);
+  const prefixEnv = { ZL_BRAND_REQUEST: 'MoMA Code', ZL_BRAND_ASSET_PREFIX: 'MoMA' };
+  const prefixResult = withPrefix.invoke(prefixEnv);
+  assert.equal(prefixResult.status, 0, prefixResult.stdout + prefixResult.stderr);
+  const prefixHash = createHash('sha256').update('MoMA Code\0MoMA').digest('hex');
+  assert.ok(fs.readFileSync(withPrefix.githubEnv, 'utf8').includes('ZL_BRAND_SUFFIX=-' + prefixHash));
 });
 
 test('source fetch retries a transient failure and gives up after four attempts', { skip: !publicEntry }, () => {

@@ -187,10 +187,10 @@ upload_delivery_metadata() {
     metadata_dir="$(mktemp -d "${TMPDIR:-/tmp}/zhanlu-delivery-metadata.XXXXXX")"
     metadata="${metadata_dir}/zhanlu-delivery.json"
     write_release_delivery_metadata "${metadata}"
+    gh release upload "${VERSION}" "${metadata}" --repo "${ASSETS_REPOSITORY}" ${replace_metadata:+"$replace_metadata"}
     mkdir -p "${SCRIPT_DIR}/.zhanlu"
     cp "${metadata}" "${SCRIPT_DIR}/.zhanlu/release-delivery.json"
     chmod 600 "${SCRIPT_DIR}/.zhanlu/release-delivery.json"
-    gh release upload "${VERSION}" "${metadata}" --repo "${ASSETS_REPOSITORY}" --clobber
     rm -rf "${metadata_dir}"
 }
 # zhanlu_change end
@@ -227,20 +227,34 @@ else
 fi
 
 # zhanlu_change start - pinned builds may recover drafts but never rewrite published or unrelated releases
-if [[ "$UPDATE_EXISTING" == true && ( -n "${RELEASE_WORKFLOW_COMMIT:-}" || -n "${ZL_OFFICE_COMPONENT_VERSION:-}" ) ]]; then
-    [[ "$(gh release view "$VERSION" --repo "$ASSETS_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] || { echo 'Published releases cannot be rebuilt; choose a new version' >&2; exit 1; }
+canonical_brand="${ZL_BRAND_REQUEST:-}"
+if [[ "${canonical_brand}" == "Zhanlu" ]]; then
+    canonical_brand=""
+fi
+canonical_brand_prefix="${ZL_BRAND_ASSET_PREFIX:-}"
+replace_metadata=
+if [[ "$UPDATE_EXISTING" == true ]]; then
+    pinned=false
+    if [[ -n "${RELEASE_WORKFLOW_COMMIT:-}" || -n "${ZL_OFFICE_COMPONENT_VERSION:-}" || -n "${canonical_brand}" || -n "${canonical_brand_prefix}" ]]; then
+        pinned=true
+        [[ "$(gh release view "$VERSION" --repo "$ASSETS_REPOSITORY" --json isDraft --jq .isDraft)" == true ]] || { echo 'Published releases cannot be rebuilt; choose a new version' >&2; exit 1; }
+    fi
     existing_assets="$(gh release view "$VERSION" --repo "$ASSETS_REPOSITORY" --json assets --jq '.assets | map(.name)')"
     if jq -e 'index("zhanlu-delivery.json") != null' <<<"$existing_assets" >/dev/null; then
         metadata_dir="$(mktemp -d)"
         if ! gh release download "$VERSION" --repo "$ASSETS_REPOSITORY" --pattern zhanlu-delivery.json --dir "$metadata_dir" >/dev/null 2>&1 || \
-            ! jq -e --arg version "$VERSION" --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg profile "$ZHANLU_DELIVERY_PROFILE" --arg digest "$ZHANLU_DELIVERY_PROFILE_DIGEST" --arg repository "$ASSETS_REPOSITORY" --arg officeVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
-                '.releaseVersion == $version and .sourceCommit == $source and .deliveryProfile == $profile and .profileDigest == $digest and .assetsRepository == $repository and (.officeComponentVersion // "") == $officeVersion' "$metadata_dir/zhanlu-delivery.json" >/dev/null; then
+            ! jq -e --arg brand "${canonical_brand}" --arg brandPrefix "${canonical_brand_prefix}" --argjson pinned "$pinned" \
+                --arg version "$VERSION" --arg source "$ZHANLU_DELIVERY_SOURCE_COMMIT" --arg profile "$ZHANLU_DELIVERY_PROFILE" --arg digest "$ZHANLU_DELIVERY_PROFILE_DIGEST" --arg repository "$ASSETS_REPOSITORY" --arg officeVersion "${ZL_OFFICE_COMPONENT_VERSION:-}" \
+                '(if (.brandName // "") == "Zhanlu" then "" else (.brandName // "") end) == $brand and (.brandAssetPrefix // "") == $brandPrefix and ($pinned == false or
+                 (.releaseVersion == $version and .sourceCommit == $source and .deliveryProfile == $profile and
+                  .profileDigest == $digest and .assetsRepository == $repository and (.officeComponentVersion // "") == $officeVersion))' "$metadata_dir/zhanlu-delivery.json" >/dev/null; then
             rm -rf "$metadata_dir"
-            echo 'Existing draft belongs to another source, profile or Office version, or its metadata could not be verified' >&2
+            echo 'Existing release belongs to another brand, source, profile or Office version, or its metadata could not be verified' >&2
             exit 1
         fi
         rm -rf "$metadata_dir"
-    elif [[ "$(jq length <<<"$existing_assets")" != 0 ]]; then
+        replace_metadata=--clobber
+    elif [[ "$pinned" == true && "$(jq length <<<"$existing_assets")" != 0 ]]; then
         echo 'Existing draft assets have no verifiable source metadata' >&2
         exit 1
     fi
@@ -249,6 +263,11 @@ fi
 
 # 准备变量
 APP_NAME_LC="$( echo "${APP_NAME}" | awk '{print tolower($0)}' )"
+if [[ -n "${canonical_brand}" ]]; then
+    [[ "${ZL_BRAND_PREFIX:-}" =~ ^[a-zA-Z0-9-]+$ ]] || { echo 'Invalid desktop asset prefix' >&2; exit 1; }
+    APP_NAME="${ZL_BRAND_PREFIX}"
+    BINARY_NAME="${ZL_BRAND_PREFIX}"
+fi
 VERSION_CLEAN="${VERSION%-insider}"
 
 # zhanlu_change start - pinned orchestration never creates a release commit or moves its confirmed workflow branch
