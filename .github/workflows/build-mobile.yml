@@ -7,8 +7,7 @@ on:
     paths: ['.github/workflows/build-mobile.yml', '.build-entry/**', 'scripts/tests/mobile-entry.test.mjs']
   workflow_dispatch:
     inputs:
-      source_commit: {type: string, required: true, description: Full source commit shared with the desktop build}
-      brand_request: {type: string, description: Exact brand passed to the desktop build}
+      source_commit: {type: string, required: true, description: Full source commit}
       app_version: {type: string, required: true, default: 1.0.0}
       build_number: {type: string, description: Store build number; defaults to the run number}
       relay_host: {type: string, description: Host name; defaults to the MOBILE_RELAY_HOST variable}
@@ -39,14 +38,16 @@ jobs:
         env:
           SELECTED_COMMIT: ${{ inputs.source_commit }}
           SELECTED_PLATFORM: ${{ inputs.platform }}
+          # Label of the dedicated Mac. Unset uses a hosted runner.
+          IOS_RUNNER: ${{ vars.MOBILE_IOS_RUNNER }}
         run: |
           [[ "$SELECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo 'A full source commit is required' >&2; exit 1; }
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
           const selected = process.env.SELECTED_PLATFORM;
           const include = [
-            // Same Xcode as macos-26; the arm64 pool often has no free runner.
-            {runner: 'macos-26-intel', target: 'ios'},
+            // The hosted fallback has the same Xcode as macos-26, whose arm64 pool often has no free runner.
+            {runner: process.env.IOS_RUNNER || 'macos-26-intel', target: 'ios'},
             {runner: 'ubuntu-24.04', target: 'android'},
           ].filter(item => selected === 'all' || item.target === selected);
           appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({include})}\n`);
@@ -74,14 +75,12 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - uses: ./.build-entry/setup-bun
-        with:
-          source: build-source
       - name: Build app
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          ZL_BRAND_REQUEST: ${{ inputs.brand_request }}
+          # The dedicated Mac keeps several Xcode versions.
+          IOS_DEVELOPER_DIR: ${{ matrix.target == 'ios' && vars.MOBILE_IOS_DEVELOPER_DIR || '' }}
           ZL_MOBILE_VERSION: ${{ inputs.app_version }}
           ZL_MOBILE_BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
           ZL_MOBILE_REMOTE_RELAY_HOST: ${{ inputs.relay_host || vars.MOBILE_RELAY_HOST }}
@@ -92,7 +91,9 @@ jobs:
           ZL_IOS_CERTIFICATE_BASE64: ${{ matrix.target == 'ios' && secrets.IOS_CERTIFICATE_BASE64 || '' }}
           ZL_IOS_CERTIFICATE_PASSWORD: ${{ matrix.target == 'ios' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
           ZL_IOS_PROFILE_BASE64: ${{ matrix.target == 'ios' && secrets.IOS_PROFILE_BASE64 || '' }}
-        run: bash "build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/build-mobile-app.sh" "$TARGET" assets
+        run: |
+          [[ -z "$IOS_DEVELOPER_DIR" ]] || export DEVELOPER_DIR="$IOS_DEVELOPER_DIR"
+          bash "build-source${SOURCE_SUBDIR:+/$SOURCE_SUBDIR}/scripts/build-mobile-app.sh" "$TARGET" assets
       - name: Encrypt app packages
         shell: bash
         env:
@@ -104,3 +105,8 @@ jobs:
           path: delivery-assets.tar.enc
           if-no-files-found: error
           retention-days: 7
+      # A dedicated Mac keeps its workspace between runs.
+      - name: Remove source and packages
+        if: always()
+        shell: bash
+        run: rm -rf build-source companion-source assets delivery-assets.tar.enc
