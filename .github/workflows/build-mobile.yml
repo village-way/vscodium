@@ -45,7 +45,8 @@ jobs:
           import { appendFileSync } from 'node:fs';
           const selected = process.env.SELECTED_PLATFORM;
           const include = [
-            {runner: 'macos-26', target: 'ios'},
+            // Same Xcode as macos-26; the arm64 pool often has no free runner.
+            {runner: 'macos-26-intel', target: 'ios'},
             {runner: 'ubuntu-24.04', target: 'android'},
           ].filter(item => selected === 'all' || item.target === selected);
           appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({include})}\n`);
