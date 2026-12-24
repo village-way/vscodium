@@ -172,6 +172,7 @@ case "$*" in
       *stable-windows.yml*) n=3 ;;
       *build-companion.yml*) n=4 ;;
       *publish-package.yml*) n=5 ;;
+      *build-mobile.yml*) [[ -z "\${MOCK_MOBILE_FAILURE:-}" ]] || exit 1; n=6 ;;
     esac
     printf '{"workflow_run_id":%s,"html_url":"https://example.test/%s"}\\n' "$n" "$n" ;;
   *) echo 'unexpected fixture command' >&2; exit 99 ;;
@@ -251,6 +252,23 @@ esac
     const all = run(['--dispatch', '--platform', 'linux', '--bundle-codex-runtime', '1']);
     assert.equal(all.calls.length, 3);
     assert.ok(all.calls.every(call => call.inputs.bundle_codex_runtime === '1'));
+    // The phone apps join a full default release, and never decide whether the desktop release starts.
+    fs.mkdirSync(path.join(root, '.github/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.github/workflows/build-mobile.yml'), '');
+    const withApps = run(['--workflow', '--platform', 'all', '--release-version', '1.7.0-ci1232.20261103120000']);
+    assert.equal(withApps.calls.length, 4);
+    assert.deepEqual(withApps.calls.at(-1), { ref: 'develop', inputs: {
+      source_commit: 'a'.repeat(40), app_version: '1.7.0', platform: 'all', release_version: '1.7.0-ci1232.20261103120000', portal_request_id: 'request-1',
+    } });
+    assert.deepEqual(withApps.document.runs.map(item => item.runId), [1, 2, 3]);
+    assert.equal(withApps.document.mobileRun.runId, 6);
+    const offline = run(['--workflow', '--platform', 'all'], true, { MOCK_MOBILE_FAILURE: '1' });
+    assert.equal(offline.document.runs.length, 3);
+    assert.equal(offline.document.mobileRun, undefined);
+    for (const [args, overrides] of [[['--platform', 'macos'], {}], [['--generate'], {}], [['--delivery-profile', 'customer'], {}], [[], brand]]) {
+      assert.equal(run(['--workflow', ...args], true, overrides).document.mobileRun, undefined);
+    }
+    fs.rmSync(path.join(root, '.github'), { recursive: true });
     fs.mkdirSync(path.join(root, '.zhanlu'), { recursive: true });
     fs.writeFileSync(path.join(root, '.zhanlu/release-delivery.json'), JSON.stringify({
       releaseVersion: '1.6.4', sourceRef: 'develop', deliveryProfile: 'default', assetsRepository: 'example/build', brandName: brand.ZL_BRAND_REQUEST, brandAssetPrefix: brand.ZL_BRAND_ASSET_PREFIX,

@@ -1,10 +1,11 @@
 # zhanlu_change - new file
 # Build both mobile apps from one private source commit. Outputs are encrypted because this repository is public.
+# A desktop release starts this workflow too, and then the packages join the installers in its draft Release.
 
 name: build-mobile
 on:
   pull_request:
-    paths: ['.github/workflows/build-mobile.yml', '.build-entry/**', 'scripts/tests/mobile-entry.test.mjs']
+    paths: ['.github/workflows/build-mobile.yml', '.build-entry/**', 'scripts/publish-mobile-release.sh', 'scripts/tests/mobile-*.test.mjs']
   workflow_dispatch:
     inputs:
       source_commit: {type: string, required: true, description: Full source commit}
@@ -12,7 +13,9 @@ on:
       build_number: {type: string, description: Store build number; defaults to the run number}
       relay_host: {type: string, description: Host name; defaults to the MOBILE_RELAY_HOST variable}
       platform: {type: choice, options: [all, ios, android], default: all}
-run-name: build-mobile · ${{ inputs.app_version }} · ${{ inputs.platform }}
+      release_version: {type: string, description: Draft Release that receives the packages; empty keeps them in this run}
+      portal_request_id: {type: string, description: Release request that started this build}
+run-name: build-mobile · ${{ inputs.release_version || inputs.app_version }} · ${{ inputs.platform }}${{ inputs.portal_request_id && format(' · {0}', inputs.portal_request_id) }}
 permissions:
   contents: read
 env:
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: node --test scripts/tests/mobile-entry.test.mjs
+      - run: node --test scripts/tests/mobile-entry.test.mjs scripts/tests/mobile-release.test.mjs
   plan:
     if: github.event_name == 'workflow_dispatch'
     needs: validate
@@ -38,10 +41,12 @@ jobs:
         env:
           SELECTED_COMMIT: ${{ inputs.source_commit }}
           SELECTED_PLATFORM: ${{ inputs.platform }}
+          SERVICE_HOST: ${{ inputs.relay_host || vars.MOBILE_RELAY_HOST }}
           # Label of the dedicated Mac. Unset uses a hosted runner.
           IOS_RUNNER: ${{ vars.MOBILE_IOS_RUNNER }}
         run: |
           [[ "$SELECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]] || { echo 'A full source commit is required' >&2; exit 1; }
+          [[ -n "$SERVICE_HOST" ]] || { echo '::error::Set the MOBILE_RELAY_HOST repository variable to the service host name'; exit 1; }
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
           const selected = process.env.SELECTED_PLATFORM;
@@ -110,3 +115,25 @@ jobs:
         if: always()
         shell: bash
         run: rm -rf build-source companion-source assets delivery-assets.tar.enc
+  publish:
+    # One failed platform does not hold back the other.
+    if: ${{ !cancelled() && inputs.release_version != '' && needs.plan.result == 'success' }}
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: mobile-*
+          path: downloads
+      - name: Upload packages to the draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_ARTIFACT_KEY: ${{ secrets.SOURCE_ARTIFACT_KEY }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: bash scripts/publish-mobile-release.sh downloads

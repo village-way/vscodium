@@ -1,6 +1,6 @@
 // zhanlu_change - new file
 /*
- * Keeps mobile builds manual, pinned to one source commit and free of plaintext public outputs.
+ * Keeps mobile builds explicit, pinned to one source commit and free of plaintext public outputs.
  */
 
 import assert from 'node:assert/strict';
@@ -9,11 +9,12 @@ import test from 'node:test';
 
 const workflow = readFileSync(new URL('../../.github/workflows/build-mobile.yml', import.meta.url), 'utf8');
 const [validate, rest] = workflow.split('  validate:\n')[1].split('\n  plan:\n');
-const [plan, build] = rest.split('\n  build:\n');
+const [plan, jobs] = rest.split('\n  build:\n');
+const [build, publish] = jobs.split('\n  publish:\n');
 
 test('pull requests only run validation without credentials', () => {
   assert.match(workflow, /pull_request:/);
-  assert.doesNotMatch(workflow, /pull_request_target:|contents: write|id-token:/);
+  assert.doesNotMatch(workflow, /pull_request_target:|id-token:/);
   assert.doesNotMatch(validate, /secrets\./);
   assert.match(plan, /if: github.event_name == 'workflow_dispatch'/);
   assert.match(plan, /needs: validate/);
@@ -41,4 +42,18 @@ test('only the encrypted archive is uploaded', () => {
   assert.equal((workflow.match(/upload-artifact@/g) ?? []).length, 1);
   assert.match(build, /path: delivery-assets\.tar\.enc/);
   assert.ok(build.indexOf('protect-delivery-artifact.sh') < build.indexOf('upload-artifact@'));
+});
+
+test('only the release step can write, and only for a requested release', () => {
+  assert.equal((workflow.match(/contents: write/g) ?? []).length, 1);
+  assert.match(publish, /contents: write/);
+  assert.match(publish, /inputs\.release_version != ''/);
+  assert.match(publish, /needs: \[plan, build\]/);
+  assert.match(publish, /scripts\/publish-mobile-release\.sh/);
+  assert.doesNotMatch(publish, /secrets\.(?:ANDROID|IOS)_/);
+});
+
+test('a missing service host stops the run before any app is built', () => {
+  assert.match(plan, /MOBILE_RELAY_HOST/);
+  assert.match(plan, /-n "\$SERVICE_HOST"/);
 });
