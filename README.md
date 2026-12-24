@@ -69,3 +69,43 @@ If the workflow was updated after the platform batch started, set
 its request ID and run IDs. The release lookup includes drafts by matching the
 exact tag in the paginated releases list; GitHub's tag endpoint returns published
 releases only.
+
+## Mobile apps
+
+`build-mobile.yml` builds both mobile apps from one full source commit. A desktop
+release for all platforms with the default profile and brand starts it with the
+same commit and version. The installable packages then join the installers in the
+draft Release as `MoMACode-iOS-<version>.ipa` and `MoMACode-Android-<version>.apk`.
+Without Android signing secrets the second one is `MoMACode-Android-<version>-debug.apk`,
+which cannot update an installed app. The mobile run is separate: when it fails,
+the desktop release continues, and running it again with the same `release_version`
+adds the packages later.
+
+To build without a Release, run the workflow by hand and leave `release_version`
+empty. Use the same commit and `brand_request` as the desktop build, otherwise
+the apps cannot pair with that desktop over a local network. The relay host
+comes from the `relay_host` input or the `MOBILE_RELAY_HOST` repository variable;
+without either the run stops before it builds anything.
+
+Packages are signed when all secrets for a platform exist, and unsigned when none
+do. A partial set fails the build. Binary values are base64 encoded.
+
+| Platform | Secrets |
+| --- | --- |
+| Android | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` |
+| iOS | `IOS_CERTIFICATE_BASE64` (P12), `IOS_CERTIFICATE_PASSWORD`, `IOS_PROFILE_BASE64` |
+
+A development or ad hoc iOS profile installs only on its registered devices, and
+the package lists their identifiers. Use a distribution profile before publishing
+a Release that contains such a package.
+
+Artifacts are encrypted with `SOURCE_ARTIFACT_KEY` and bound to their run. To read
+one, export that key, then run:
+
+```sh
+GITHUB_REPOSITORY=<owner/name> GITHUB_RUN_ID=<run id> \
+  node scripts/source-artifact.mjs decrypt delivery-assets.tar.enc assets.tar
+```
+
+`build-info.json` in the archive records the source commit, the app version and
+whether the package is signed. The workflow does not upload to any store.

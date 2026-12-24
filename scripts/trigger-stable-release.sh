@@ -556,6 +556,39 @@ trigger_dispatch() {
 }
 # zhanlu_change end
 
+# zhanlu_change start - a full default release also carries the phone apps
+# The apps build on their own, so an offline iOS Mac never blocks the desktop installers or npm.
+trigger_mobile() {
+    MOBILE_RUN_JSON="null"
+    if [[ "$PLATFORM" != all || "$GENERATE_ONLY" == true || "$DELIVERY_PROFILE" != default ||
+        -n "${ZL_BRAND_REQUEST:-}${ZL_BRAND_ASSET_PREFIX:-}${PRIVATE_SOURCE_REPOSITORY}" ||
+        "${ZHANLU_DELIVERY_ASSETS_REPOSITORY}" != "${REPO}" || ! -f .github/workflows/build-mobile.yml ]]; then
+        return 0
+    fi
+    local payload response run_id="" run_url=""
+    # Phones only accept a plain x.y.z, so a test suffix stays in the Release name.
+    payload="$(jq -cn --arg ref "${WORKFLOW_REF}" --arg version "${RELEASE_VERSION}" \
+        --arg source "${ZHANLU_DELIVERY_SOURCE_COMMIT}" --arg request "${REQUEST_ID}" \
+        '{ref:$ref,inputs:{source_commit:$source,app_version:($version|split("-")[0]),platform:"all",release_version:$version,portal_request_id:$request}}')"
+    if [[ "$DRY_RUN" == true ]]; then
+        echo -e "${YELLOW}[DRY-RUN]${NC} build-mobile.yml ${payload}"
+        return 0
+    fi
+    if response="$(gh api "repos/${REPO}/actions/workflows/build-mobile.yml/dispatches" \
+        --method POST -H "Accept: application/vnd.github+json" \
+        -H "X-GitHub-Api-Version: 2026-03-10" --input - <<<"${payload}")"; then
+        run_id="$(jq -r '.workflow_run_id // .workflow_run.id // empty' <<<"${response}" 2>/dev/null || true)"
+        run_url="$(jq -r '.html_url // .workflow_run.html_url // .url // empty' <<<"${response}" 2>/dev/null || true)"
+    fi
+    if [[ -z "${run_id}" || -z "${run_url}" ]]; then
+        print_warning "移动端构建未确认触发，桌面发布继续；可在 Actions 中手动运行 build-mobile.yml 补传"
+        return 0
+    fi
+    MOBILE_RUN_JSON="$(jq -cn --argjson runId "${run_id}" --arg url "${run_url}" '{workflow:"build-mobile.yml",runId:$runId,url:$url}')"
+    print_success "已触发 build-mobile.yml"
+}
+# zhanlu_change end
+
 # 使用 workflow_dispatch 触发
 trigger_workflow() {
     local workflows=()
@@ -695,6 +728,8 @@ PY
         fi
     done
 
+    trigger_mobile # zhanlu_change
+
     # zhanlu_change start - publish once, only after every selected platform succeeds
     local npm_run_json="null"
     if [[ "$PUBLISH_NPM" == true && "$GENERATE_ONLY" != true && "$DELIVERY_PROFILE" == "default" && ${#failed_workflows[@]} -eq 0 ]]; then
@@ -730,8 +765,8 @@ PY
         print_info "查看进度: https://github.com/${REPO}/actions"
         if [[ "${OUTPUT_FORMAT}" == "json" ]]; then
             # zhanlu_change start - keep platform runs compatible and add an optional package run
-            jq -cn --arg requestId "${REQUEST_ID}" --argjson runs "${runs_json}" --argjson npmRun "${npm_run_json}" \
-                '{schemaVersion:"v1",requestId:$requestId,runs:$runs} + (if $npmRun == null then {} else {npmRun:$npmRun} end)'
+            jq -cn --arg requestId "${REQUEST_ID}" --argjson runs "${runs_json}" --argjson npmRun "${npm_run_json}" --argjson mobileRun "${MOBILE_RUN_JSON}" \
+                '{schemaVersion:"v1",requestId:$requestId,runs:$runs} + (if $npmRun == null then {} else {npmRun:$npmRun} end) + (if $mobileRun == null then {} else {mobileRun:$mobileRun} end)'
             # zhanlu_change end
         fi
     fi
