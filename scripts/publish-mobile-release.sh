@@ -53,9 +53,17 @@ done
 
 cd "${work}/release"
 [[ -n "$(ls -A)" ]] || fail "No installable package"
-for package in *; do
-  shasum -a 1 "${package}" >"${package}.sha1"
-  shasum -a 256 "${package}" >"${package}.sha256"
-done
+# Node writes the checksums, because Git Bash on Windows has no shasum on its PATH.
+node --input-type=module - * <<'JS'
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+for (const name of process.argv.slice(2)) {
+  const content = readFileSync(name);
+  for (const algorithm of ['sha1', 'sha256']) {
+    writeFileSync(`${name}.${algorithm}`, `${createHash(algorithm).update(content).digest('hex')}  ${name}\n`);
+  }
+}
+JS
 gh release upload "${RELEASE_VERSION}" ./* --repo "${GITHUB_REPOSITORY}" --clobber
 ls
