@@ -81,6 +81,10 @@ which cannot update an installed app. The mobile run is separate: when it fails,
 the desktop release continues, and running it again with the same `release_version`
 adds the packages later.
 
+Set `ZL_BUILD_MOBILE=1` for `scripts/trigger-stable-release.sh` to request the
+apps for any platform and brand, or `0` to leave them out. A requested mobile run
+that cannot be started makes the script fail after it has started the others.
+
 To build without a Release, run the workflow by hand and leave `release_version`
 empty. Use the same commit and `brand_request` as the desktop build, otherwise
 the apps cannot pair with that desktop over a local network. The relay host
