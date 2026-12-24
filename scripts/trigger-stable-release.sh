@@ -117,6 +117,9 @@ VSCodium Stable 版本手动触发脚本
   --computer-use-commit 固定 companion 的完整 SHA
   --help          显示帮助信息
 
+环境变量:
+  ZL_BUILD_MOBILE 1 构建 iOS 和 Android 安装包并上传到草稿 Release，0 不构建；默认仅随全平台默认品牌发布构建
+
 示例:
   # 使用 repository_dispatch 触发所有平台构建和发布
   ./scripts/trigger-stable-release.sh --dispatch
@@ -558,9 +561,28 @@ trigger_dispatch() {
 
 # zhanlu_change start - a full default release also carries the phone apps
 # The apps build on their own, so an offline iOS Mac never blocks the desktop installers or npm.
+# ZL_BUILD_MOBILE=1 requests them for any platform and brand, 0 leaves them out, and unset keeps the default above.
+require_mobile_support() {
+    case "${ZL_BUILD_MOBILE:-}" in
+        ""|0) return 0 ;;
+        1) ;;
+        *) print_error "ZL_BUILD_MOBILE 必须是 0 或 1"; return 1 ;;
+    esac
+    local wants_draft=true
+    case "${RELEASE_DRAFT:-true}" in false|FALSE|0|no|NO) wants_draft=false ;; esac
+    if [[ "$GENERATE_ONLY" == true || "$wants_draft" != true || "$DELIVERY_PROFILE" != default ||
+        -n "${PRIVATE_SOURCE_REPOSITORY}" || ! -f .github/workflows/build-mobile.yml ]]; then
+        print_error "移动端构建需要默认配置、草稿 Release 和包含 build-mobile.yml 的工作流分支"
+        return 1
+    fi
+}
+
 trigger_mobile() {
     MOBILE_RUN_JSON="null"
-    if [[ "$PLATFORM" != all || "$GENERATE_ONLY" == true || "$DELIVERY_PROFILE" != default ||
+    if [[ "${ZL_BUILD_MOBILE:-}" == 0 ]]; then
+        return 0
+    fi
+    if [[ "${ZL_BUILD_MOBILE:-}" != 1 ]] && [[ "$PLATFORM" != all || "$GENERATE_ONLY" == true || "$DELIVERY_PROFILE" != default ||
         -n "${ZL_BRAND_REQUEST:-}${ZL_BRAND_ASSET_PREFIX:-}${PRIVATE_SOURCE_REPOSITORY}" ||
         "${ZHANLU_DELIVERY_ASSETS_REPOSITORY}" != "${REPO}" || ! -f .github/workflows/build-mobile.yml ]]; then
         return 0
@@ -581,6 +603,10 @@ trigger_mobile() {
         run_url="$(jq -r '.html_url // .workflow_run.html_url // .url // empty' <<<"${response}" 2>/dev/null || true)"
     fi
     if [[ -z "${run_id}" || -z "${run_url}" ]]; then
+        if [[ "${ZL_BUILD_MOBILE:-}" == 1 ]]; then
+            failed_workflows+=("build-mobile.yml")
+            return 0
+        fi
         print_warning "移动端构建未确认触发，桌面发布继续；可在 Actions 中手动运行 build-mobile.yml 补传"
         return 0
     fi
@@ -728,8 +754,6 @@ PY
         fi
     done
 
-    trigger_mobile # zhanlu_change
-
     # zhanlu_change start - publish once, only after every selected platform succeeds
     local npm_run_json="null"
     if [[ "$PUBLISH_NPM" == true && "$GENERATE_ONLY" != true && "$DELIVERY_PROFILE" == "default" && ${#failed_workflows[@]} -eq 0 ]]; then
@@ -760,6 +784,8 @@ PY
         fi
     fi
     # zhanlu_change end
+
+    trigger_mobile # zhanlu_change - after npm, so a failed mobile dispatch cannot hold back the packages
 
     if [[ "$DRY_RUN" != true ]]; then
         print_info "查看进度: https://github.com/${REPO}/actions"
@@ -797,6 +823,7 @@ main() {
                 ;;
         esac
     fi
+    require_mobile_support # zhanlu_change
     check_gh_cli
     get_repo_info
     resolve_release_version

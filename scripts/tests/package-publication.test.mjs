@@ -268,6 +268,21 @@ esac
     for (const [args, overrides] of [[['--platform', 'macos'], {}], [['--generate'], {}], [['--delivery-profile', 'customer'], {}], [[], brand]]) {
       assert.equal(run(['--workflow', ...args], true, overrides).document.mobileRun, undefined);
     }
+    // An explicit choice replaces that default for any platform and brand.
+    const wanted = { ...brand, ZL_BUILD_MOBILE: '1' };
+    const chosen = run(['--workflow', '--platform', 'macos'], true, wanted);
+    assert.equal(chosen.calls.length, 2);
+    assert.equal(chosen.calls.at(-1).inputs.platform, 'all');
+    assert.equal(chosen.document.mobileRun.runId, 6);
+    assert.equal(run(['--workflow', '--platform', 'all'], true, { ZL_BUILD_MOBILE: '0' }).document.mobileRun, undefined);
+    // A requested build that did not start is reported, after the desktop installers and packages were dispatched.
+    const missing = run(['--workflow', '--platform', 'all', '--publish-npm', '--computer-use-commit', 'c'.repeat(40), '--companion-repository', 'example/private'], false, { ...wanted, MOCK_MOBILE_FAILURE: '1' });
+    assert.equal(missing.document.runs.length, 4);
+    assert.equal(missing.document.npmRun.runId, 5);
+    assert.equal(missing.document.mobileRun, undefined);
+    for (const [args, overrides] of [[['--generate'], {}], [['--delivery-profile', 'customer'], {}], [[], { RELEASE_DRAFT: 'false' }], [[], { ZL_BUILD_MOBILE: 'yes' }]]) {
+      assert.equal(run(['--workflow', ...args], false, { ...wanted, ...overrides }).calls.length, 0);
+    }
     fs.rmSync(path.join(root, '.github'), { recursive: true });
     fs.mkdirSync(path.join(root, '.zhanlu'), { recursive: true });
     fs.writeFileSync(path.join(root, '.zhanlu/release-delivery.json'), JSON.stringify({
