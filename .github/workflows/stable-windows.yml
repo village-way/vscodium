@@ -3,6 +3,9 @@ name: stable-windows
 on:
   workflow_dispatch:
     inputs:
+      private_brand_digest:
+        type: string
+        description: Private build input digest
       brand_request:
         type: string
         description: Optional desktop application name
@@ -71,6 +74,7 @@ on:
 run-name: stable-windows · ${{ inputs.release_version || github.event.client_payload.release_version || 'auto' }} · ${{ inputs.portal_request_id || github.event.client_payload.portal_request_id || github.run_id }}
 
 env:
+  ZL_PRIVATE_BRAND_DIGEST: ${{ inputs.private_brand_digest || '' }}
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || github.event.client_payload.brand_request || '' }}
   ZL_BRAND_ASSET_PREFIX: ${{ inputs.brand_asset_prefix || github.event.client_payload.brand_asset_prefix || '' }}
   ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
@@ -141,6 +145,15 @@ jobs:
           SOURCE_BRANCH: ${{ env.ZHANLU_CODE_SOURCE_BRANCH }}
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
+
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private'
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
 
       - name: Verify private intermediate transport
         shell: bash
@@ -216,6 +229,15 @@ jobs:
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
         if: env.SHOULD_BUILD == 'yes'
+
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private' && (env.SHOULD_BUILD == 'yes')
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
 
       - name: Switch to relevant branch
         env:
@@ -385,6 +407,15 @@ jobs:
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
         if: env.SHOULD_BUILD == 'yes'
+
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private' && (env.SHOULD_BUILD == 'yes')
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
 
       - name: Check if signing is configured
         id: check-signing

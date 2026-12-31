@@ -3,6 +3,9 @@ name: stable-linux
 on:
   workflow_dispatch:
     inputs:
+      private_brand_digest:
+        type: string
+        description: Private build input digest
       brand_request:
         type: string
         description: Optional desktop application name
@@ -74,6 +77,7 @@ on:
 run-name: stable-linux · ${{ inputs.release_version || github.event.client_payload.release_version || 'auto' }} · ${{ inputs.portal_request_id || github.event.client_payload.portal_request_id || github.run_id }}
 
 env:
+  ZL_PRIVATE_BRAND_DIGEST: ${{ inputs.private_brand_digest || '' }}
   ZL_BRAND_REQUEST: ${{ inputs.brand_request || github.event.client_payload.brand_request || '' }}
   ZL_BRAND_ASSET_PREFIX: ${{ inputs.brand_asset_prefix || github.event.client_payload.brand_asset_prefix || '' }}
   ZL_OFFICE_COMPONENT_PUBLIC_KEYS: ${{ vars.PLATFORM_COMPONENT_PUBLIC_KEYS }}
@@ -148,6 +152,15 @@ jobs:
           SOURCE_BRANCH: ${{ env.ZHANLU_CODE_SOURCE_BRANCH }}
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
+
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private'
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
 
       - name: Verify private intermediate transport
         shell: bash
@@ -308,6 +321,15 @@ jobs:
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
         if: env.SHOULD_BUILD == 'yes'
+
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private' && (env.SHOULD_BUILD == 'yes')
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
 
       - name: Switch to relevant branch
         env:
@@ -522,6 +544,15 @@ jobs:
         run: ./fetch_source.sh
         if: env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes'
 
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private' && (env.DISABLED != 'yes' && env.SHOULD_BUILD == 'yes')
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
+
       # zhanlu_change start - always restore the compiled Core artifact; native Agent additionally restores its source
       - name: Download private compile intermediate
         shell: bash
@@ -691,6 +722,15 @@ jobs:
         run: ./fetch_source.sh
         if: env.SHOULD_BUILD == 'yes'
 
+      - name: Restore private build input
+        if: env.ZHANLU_DELIVERY_PROFILE == 'private' && (env.SHOULD_BUILD == 'yes')
+        shell: bash
+        env:
+          PRIVATE_SOURCE_REPOSITORY: ${{ vars.SOURCE_STORAGE_REPOSITORY }}
+          PRIVATE_SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_STORAGE_DEPLOY_KEY || secrets.PRIVATE_SOURCE_DEPLOY_KEY }}
+          GENERATE_ASSETS: ${{ inputs.generate_assets }}
+        run: bash .build-entry/private-git.sh node .build-entry/private-brand.mjs
+
       # CLI compatibility assets now consume the Agent workspace from zhanlu-core
       - name: Clone VSCode repo
         env:
@@ -773,7 +813,7 @@ jobs:
       SHOULD_DEPLOY: ${{ needs.check.outputs.SHOULD_DEPLOY }}
       VSCODE_ARCH: ${{ matrix.vscode_arch }}
     # zhanlu_change - do not inherit a skipped optional Bridge need through compile
-    if: always() && needs.check.result == 'success' && needs.compile.result == 'success' && (needs.check.outputs.SHOULD_BUILD == 'yes' || github.event.inputs.generate_assets == 'true')
+    if: always() && inputs.delivery_profile != 'private' && github.event.client_payload.delivery_profile != 'private' && needs.check.result == 'success' && needs.compile.result == 'success' && (needs.check.outputs.SHOULD_BUILD == 'yes' || github.event.inputs.generate_assets == 'true')
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -798,6 +838,7 @@ jobs:
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
         if: env.DISABLED != 'yes'
+
 
       - name: Switch to relevant branch
         env:
@@ -937,7 +978,7 @@ jobs:
       SHOULD_DEPLOY: ${{ needs.check.outputs.SHOULD_DEPLOY }}
       VSCODE_ARCH: ${{ matrix.vscode_arch }}
     # zhanlu_change - do not inherit a skipped optional Bridge need through compile
-    if: always() && needs.check.result == 'success' && needs.compile.result == 'success' && (needs.check.outputs.SHOULD_BUILD == 'yes' || github.event.inputs.generate_assets == 'true')
+    if: always() && inputs.delivery_profile != 'private' && github.event.client_payload.delivery_profile != 'private' && needs.check.result == 'success' && needs.compile.result == 'success' && (needs.check.outputs.SHOULD_BUILD == 'yes' || github.event.inputs.generate_assets == 'true')
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -960,6 +1001,7 @@ jobs:
           SOURCE_BRANCH: ${{ env.ZHANLU_CODE_SOURCE_BRANCH }}
           ZHANLU_GITHUB_TOKEN: ${{ steps.source-token.outputs.token || secrets.GITHUB_TOKEN }} # zhanlu_change - ephemeral read-only source credential
         run: ./fetch_source.sh
+
 
       - name: Switch to relevant branch
         env:

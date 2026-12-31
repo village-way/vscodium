@@ -272,6 +272,13 @@ if [[ "${OUTPUT_FORMAT}" != "text" && "${OUTPUT_FORMAT}" != "json" ]]; then
     print_error "--output 必须是 text 或 json"
     exit 1
 fi
+if [[ "${DELIVERY_PROFILE}" == private ]] && {
+    [[ "${GENERATE_ONLY}" != true || "${TRIGGER_MODE}" != workflow || -n "${ZL_BRAND_REQUEST:-}${ZL_BRAND_ASSET_PREFIX:-}" ]] ||
+    [[ ! "${ZL_PRIVATE_BRAND_DIGEST:-}" =~ ^[a-f0-9]{64}$ ]];
+}; then
+    print_error "Private builds require workflow artifacts and a private brand digest"
+    exit 1
+fi
 if [[ -n "${REQUEST_ID}" && ! "${REQUEST_ID}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
     print_error "--request-id 格式不正确"
     exit 1
@@ -657,6 +664,9 @@ trigger_workflow() {
     wf_fields+=(-f "source_ref=${SOURCE_BRANCH}")
     wf_fields+=(-f "source_commit=${ZHANLU_DELIVERY_SOURCE_COMMIT}")
     wf_fields+=(-f "delivery_profile=${DELIVERY_PROFILE}")
+    if [[ "${DELIVERY_PROFILE}" == private ]]; then
+        wf_fields+=(-f "private_brand_digest=${ZL_PRIVATE_BRAND_DIGEST}")
+    fi
     wf_fields+=(-f "profile_digest=${ZHANLU_DELIVERY_PROFILE_DIGEST}")
     wf_fields+=(-f "assets_repository=${ZHANLU_DELIVERY_ASSETS_REPOSITORY}")
     wf_fields+=(-f "release_version=${RELEASE_VERSION}")
